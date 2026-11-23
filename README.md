@@ -36,8 +36,8 @@ uv run streamlit run src/music_genre_classification/app.py
 
 ## Jamendo
 
-The Jamendo tab searches the [Jamendo API](https://developer.jamendo.com/v3.0/tracks).
-Create a client id at [devportal.jamendo.com](https://devportal.jamendo.com/) and set
+The Jamendo tabs use the [Jamendo API](https://developer.jamendo.com/v3.0/docs).
+Create an application at [devportal.jamendo.com](https://devportal.jamendo.com/) and set
 `JAMENDO_CLIENT_ID` in the environment or in `.streamlit/secrets.toml` (git-ignored):
 
 ```sh
@@ -48,13 +48,47 @@ JAMENDO_CLIENT_ID=your_client_id uv run music-genre-classification
 
 ```toml
 JAMENDO_CLIENT_ID = "your_client_id"
+JAMENDO_CLIENT_SECRET = "your_client_secret"        # optional, enables "Log in with Jamendo"
+JAMENDO_REDIRECT_URI = "http://localhost:8501/"     # optional, see below
 ```
+
+With only a client id the app offers:
+
+- **Jamendo tracks**: search with genre, vocals, tempo, duration, and other filters.
+- **Jamendo albums**: search albums by name and artist, open one to list its tracks.
+- **Similar tracks** on every track, from Jamendo's tag-based similarity.
+
+Every track can be played, sent to analysis, and downloaded when the artist allows it.
 
 **Send to analysis** on a track fetches its stream in the chosen audio format and loads it into the
 Upload tab in place of any uploaded file, where it is played and analyzed exactly like an upload.
 This works even when the artist disallows downloads. The button then turns into **Open in the
 Upload tab**, which switches there. Uploading a new file replaces the sent track. An analysis stays
 on the page, also across tab switches, until other audio takes its place.
+
+### Logging in
+
+Jamendo supports OAuth2 (authorization code grant, `music` scope). Add `JAMENDO_CLIENT_SECRET` and
+the sidebar shows **Log in with Jamendo**. In the developer portal, set the application's redirect
+URL to the address of the app, e.g. `http://localhost:8501/`. `JAMENDO_REDIRECT_URI` is only needed
+when the app should send a different redirect URL; Jamendo requires it to be on the same domain
+as the registered one.
+
+Logged-in users get a **My Jamendo** tab:
+
+- **For you**: tracks similar to the ones they recently favorited or liked.
+- **Favorites**: their favorited and liked tracks.
+- **Artists**: the artists they follow and those artists' newest tracks.
+- **Albums** and **Playlists**: their saved albums and their playlists, with tracks.
+
+The track search also gets an **Only artists I follow** filter. Tracks offer **Save to Jamendo**
+(favorite, like, follow the artist) and albums offer **Save to my albums**. These write calls need
+Jamendo's "Read & Write" API plan. New applications start on "read only" and Jamendo has to
+approve the change; until then Jamendo refuses the writes and the app shows its message.
+
+Tokens are kept only in the browser session's server-side state, so reloading the page logs the
+user out. Access tokens last two hours and are refreshed automatically. The OAuth `state` is
+signed with the client secret and expires after ten minutes.
 
 ## Preprocessing
 

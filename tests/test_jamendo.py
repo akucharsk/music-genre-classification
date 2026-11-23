@@ -4,15 +4,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Self, cast
+from typing import Any, Self, cast
 
 import httpx
 import pytest
 
 from music_genre_classification.jamendo import (
+    Album,
+    AlbumQuery,
+    Artist,
     JamendoClient,
     JamendoError,
+    JamendoUser,
     PageRequest,
+    Playlist,
     RangeFilters,
     SoundFilters,
     Speed,
@@ -22,7 +27,7 @@ from music_genre_classification.jamendo import (
     TrackPage,
     TrackQuery,
     audio_mime,
-    configured_client_id,
+    configured_value,
     download_audio,
     download_filename,
     download_track,
@@ -271,10 +276,10 @@ def test_download_is_unavailable_without_permission() -> None:
     assert not missing_url.can_download
 
 
-def test_configured_client_id_prefers_the_first_non_empty_string() -> None:
+def test_configured_value_prefers_the_first_non_empty_string() -> None:
     """Environment and secrets values are trimmed, and blanks are skipped."""
-    assert configured_client_id("  ", " secret ") == "secret"
-    assert configured_client_id(None, 12, "") is None
+    assert configured_value("  ", " secret ") == "secret"
+    assert configured_value(None, 12, "") is None
 
 
 def test_download_audio_uses_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -381,9 +386,9 @@ def _payload(tracks: list[object], *, total: int | str) -> dict[str, object]:
     }
 
 
-def _track_json() -> dict[str, object]:
+def _track_json(track_id: str = "1848357") -> dict[str, object]:
     return {
-        "id": "1848357",
+        "id": track_id,
         "name": "Manana",
         "duration": 272,
         "artist_name": "fankel",
@@ -399,13 +404,14 @@ def _track_json() -> dict[str, object]:
 
 def _track(
     *,
+    track_id: str = "1848357",
     artist_name: str = "Artist",
     name: str = "Song",
     download_allowed: bool = True,
     download_url: str = DOWNLOAD_URL,
 ) -> Track:
     return Track(
-        id="1848357",
+        id=track_id,
         name=name,
         artist_name=artist_name,
         album_name="Album",
@@ -417,3 +423,324 @@ def _track(
         license_url="https://creativecommons.org/licenses/by/4.0/",
         genres=("rock",),
     )
+
+
+def test_similar_tracks_sends_the_track_id() -> None:
+    """Similar tracks are requested by id with genre info, and parsed like search results."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=_payload([_track_json()], total=1))
+
+    page = _with_client(
+        handler,
+        lambda client: client.similar_tracks("42", PageRequest(audio_format="ogg", limit=5)),
+    )
+
+    params = dict(requests[0].url.params)
+    assert requests[0].url.path == "/v3.0/tracks/similar/"
+    assert params["id"] == "42"
+    assert params["include"] == "musicinfo"
+    assert params["limit"] == "5"
+    assert params["audioformat"] == "ogg"
+    assert [track.name for track in page.tracks] == ["Manana"]
+
+
+def test_recommend_interleaves_similar_tracks_and_skips_known_ones() -> None:
+    """Each seed contributes in turn; seeds, excluded ids, and repeats are left out."""
+    similar = {"1": ["10", "11", "2"], "2": ["11", "20", "21"]}
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seed = request.url.params["id"]
+        asked.append(seed)
+        tracks: list[object] = [_track_json(track_id=item) for item in similar[seed]]
+        return httpx.Response(200, json=_payload(tracks, total=len(tracks)))
+
+    seeds = (_track(track_id="1"), _track(track_id="2"))
+    picked = _with_client(
+        handler,
+        lambda client: client.recommend(seeds, PageRequest(limit=3), frozenset({"20"})),
+    )
+
+    assert asked == ["1", "2"]
+    assert [track.id for track in picked] == ["10", "11", "21"]
+
+
+def test_search_albums_sends_filters_and_parses_albums() -> None:
+    """Album searches send the name and artist filters and keep usable albums."""
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        albums = [_album_json(), {"id": "9"}, "skip"]
+        return httpx.Response(200, json=_payload(albums, total=12))
+
+    query = AlbumQuery(name=" night ", artist="fankel", order="releasedate_desc", limit=20)
+    page = _with_client(handler, lambda client: client.search_albums(query))
+
+    assert seen["namesearch"] == "night"
+    assert seen["artist_name"] == "fankel"
+    assert seen["order"] == "releasedate_desc"
+    assert seen["limit"] == "20"
+    assert page.total == 12
+    assert page.albums == (
+        Album(
+            id="368084",
+            name="Manana",
+            artist_name="fankel",
+            artist_id="7",
+            release_date="2021-05-01",
+            image_url=IMAGE_URL,
+        ),
+    )
+
+
+def test_album_tracks_take_missing_details_from_the_album() -> None:
+    """Album tracks get the artist, album name, and cover of their album."""
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        track = {"id": "5", "name": "Intro", "duration": 61, "audio": AUDIO_URL, "image": ""}
+        album = _album_json() | {"tracks": [track, {"id": "6"}]}
+        return httpx.Response(200, json=_payload([album], total=1))
+
+    tracks = _with_client(handler, lambda client: client.album_tracks("368084", "flac"))
+
+    assert seen["id"] == "368084"
+    assert seen["order"] == "track_position"
+    assert seen["audioformat"] == "flac"
+    assert len(tracks) == 1
+    track = tracks[0]
+    assert (track.artist_name, track.album_name, track.image_url) == ("fankel", "Manana", IMAGE_URL)
+    assert (track.album_id, track.artist_id) == ("368084", "7")
+
+
+def test_user_tracks_send_the_token_and_read_nested_tracks() -> None:
+    """A user's marked tracks are read from inside the returned user object."""
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        track = _track_json() | {"image": "", "album_image": IMAGE_URL}
+        user = _user_json() | {"tracks": [track]}
+        return httpx.Response(200, json=_payload([user], total=1))
+
+    tracks = _with_client(
+        handler,
+        lambda client: client.user_tracks("token", ("favorite", "like"), PageRequest(limit=50)),
+    )
+
+    assert seen["access_token"] == "token"
+    assert seen["relation"] == "favorite like"
+    assert seen["track_type"] == "single albumtrack"
+    assert seen["order"] == "updatedate_desc"
+    assert seen["limit"] == "50"
+    assert [track.image_url for track in tracks] == [IMAGE_URL]
+
+
+def test_user_library_reads_artists_albums_and_profile() -> None:
+    """Followed artists, saved albums, and the profile are parsed from user results."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nested: dict[str, dict[str, object]] = {
+            "/v3.0/users/artists/": {"artists": [{"id": "7", "name": "fankel"}, {"name": "x"}]},
+            "/v3.0/users/albums/": {"albums": [_album_json()]},
+            "/v3.0/users/": {},
+        }
+        user = _user_json() | nested[request.url.path]
+        return httpx.Response(200, json=_payload([user], total=1))
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        JamendoClient("client-id", http=http) as client,
+    ):
+        artists = client.followed_artists("token")
+        albums = client.saved_albums("token")
+        user = client.current_user("token")
+
+    assert artists == (Artist(id="7", name="fankel"),)
+    assert [album.name for album in albums] == ["Manana"]
+    assert user == JamendoUser(id="972174", name="listener", display_name="Listener")
+    assert user.label == "Listener"
+
+
+def test_current_user_requires_a_user_in_the_response() -> None:
+    """An empty users response is an error rather than an anonymous user."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_payload([], total=0))
+
+    with pytest.raises(JamendoError, match="logged-in user"):
+        _with_client(handler, lambda client: client.current_user("token"))
+
+
+def test_playlists_are_listed_by_user_and_opened_by_id() -> None:
+    """Playlists are found by user id and their tracks come nested in the playlist."""
+    seen: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        if request.url.path == "/v3.0/playlists/":
+            listing: dict[str, object] = {
+                "id": "3",
+                "name": "Mix",
+                "user_name": "listener",
+                "creationdate": "2024",
+            }
+            return httpx.Response(200, json=_payload([listing], total=1))
+        playlist: dict[str, object] = {"id": "3", "name": "Mix", "tracks": [_track_json()]}
+        return httpx.Response(200, json=_payload([playlist], total=1))
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        JamendoClient("client-id", http=http) as client,
+    ):
+        playlists = client.user_playlists("972174")
+        tracks = client.playlist_tracks("3", "mp32")
+
+    assert seen[0]["user_id"] == "972174"
+    assert seen[1]["id"] == "3"
+    assert playlists == (Playlist(id="3", name="Mix", user_name="listener", creation_date="2024"),)
+    assert [track.name for track in tracks] == ["Manana"]
+
+
+def test_write_methods_post_the_token_and_ids() -> None:
+    """Favorites, likes, follows, and saved albums are sent as form posts."""
+    sent: list[tuple[str, str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        form = dict(httpx.QueryParams(request.content.decode()))
+        sent.append((request.method, request.url.path, form))
+        return httpx.Response(200, json=_payload([], total=0))
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        JamendoClient("client-id", http=http) as client,
+    ):
+        client.mark_track("token", "10", "favorite")
+        client.mark_track("token", "10", "like")
+        client.follow_artist("token", "7")
+        client.save_album("token", "368084")
+
+    assert [(method, path) for method, path, _form in sent] == [
+        ("POST", "/v3.0/setuser/favorite/"),
+        ("POST", "/v3.0/setuser/like/"),
+        ("POST", "/v3.0/setuser/fan/"),
+        ("POST", "/v3.0/setuser/myalbum/"),
+    ]
+    assert sent[0][2] == {
+        "client_id": "client-id",
+        "format": "json",
+        "access_token": "token",
+        "track_id": "10",
+    }
+    assert sent[2][2]["artist_id"] == "7"
+    assert sent[3][2]["album_id"] == "368084"
+
+
+def test_write_failures_and_bad_input_are_reported() -> None:
+    """Jamendo's refusal is surfaced, and bad ids or tokens never reach the network."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"headers": {"status": "failed", "error_message": "read only plan"}},
+        )
+
+    with pytest.raises(JamendoError, match="read only plan"):
+        _with_client(handler, lambda client: client.mark_track("token", "10", "like"))
+    with pytest.raises(JamendoError, match="numbers"):
+        _with_client(handler, lambda client: client.follow_artist("token", "7&x=1"))
+    with pytest.raises(JamendoError, match="not logged in"):
+        _with_client(handler, lambda client: client.save_album(" ", "1"))
+    with pytest.raises(JamendoError, match="Unsupported"):
+        _with_client(handler, lambda client: client.mark_track("token", "1", cast("Any", "x")))
+
+
+def test_posts_never_follow_redirects() -> None:
+    """A redirect answer to a write is an error, so the token is not sent anywhere else."""
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(307, headers={"location": "https://evil.test/steal"})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as http,
+        JamendoClient("client-id", http=http) as client,
+        pytest.raises(JamendoError),
+    ):
+        client.mark_track("token", "10", "favorite")
+    assert hosts == ["api.jamendo.com"]
+
+
+def test_http_errors_use_the_message_in_the_body() -> None:
+    """When Jamendo explains an HTTP error in the body, that explanation is shown."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        body = {"headers": {"status": "failed", "error_message": "Your access token has expired"}}
+        return httpx.Response(401, json=body)
+
+    with pytest.raises(JamendoError, match="access token has expired"):
+        _with_client(handler, lambda client: client.current_user("token"))
+
+
+def test_artist_filter_is_sent_and_validated() -> None:
+    """Followed-artist searches send the ids; non-numeric ids are rejected."""
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        return httpx.Response(200, json=_payload([], total=0))
+
+    _search(TrackQuery(artist_ids=("7", "8")), handler)
+    assert seen["artist_id"] == "7 8"
+    with pytest.raises(JamendoError, match="numbers"):
+        _search(TrackQuery(artist_ids=("7+8",)), handler)
+
+
+def test_album_queries_and_pages_are_validated() -> None:
+    """Out-of-range album queries and library limits fail before a request is sent."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_payload([], total=0))
+
+    with pytest.raises(JamendoError, match="Unsupported sort"):
+        _with_client(handler, lambda client: client.search_albums(AlbumQuery(order="nope")))
+    with pytest.raises(JamendoError, match="invalid"):
+        _with_client(handler, lambda client: client.search_albums(AlbumQuery(limit=0)))
+    with pytest.raises(JamendoError, match="invalid"):
+        _with_client(handler, lambda client: client.followed_artists("token", limit=500))
+    with pytest.raises(JamendoError, match="audio format"):
+        _with_client(handler, lambda client: client.album_tracks("1", cast("Any", "wav")))
+    with pytest.raises(JamendoError, match="filter"):
+        _with_client(
+            handler,
+            lambda client: client.user_tracks("token", (cast("Any", "x"),), PageRequest()),
+        )
+
+
+def _with_client[T](handler: Handler, call: Callable[[JamendoClient], T]) -> T:
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        JamendoClient("client-id", http=http) as client,
+    ):
+        return call(client)
+
+
+def _album_json() -> dict[str, object]:
+    return {
+        "id": "368084",
+        "name": "Manana",
+        "artist_id": "7",
+        "artist_name": "fankel",
+        "releasedate": "2021-05-01",
+        "image": IMAGE_URL,
+    }
+
+
+def _user_json() -> dict[str, object]:
+    return {"id": "972174", "name": "listener", "dispname": "Listener", "image": ""}
