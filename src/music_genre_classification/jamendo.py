@@ -1,17 +1,26 @@
 # Copyright (C) 2026 Antoni Kucharski
-"""Jamendo API client for searching, playing, and downloading tracks."""
+"""Jamendo API client for tracks, albums, playlists, and a logged-in user's library."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal, Self, cast
+from itertools import zip_longest
+from typing import TYPE_CHECKING, Literal, Self
 from urllib.parse import urlsplit
 
 import httpx
 
+from music_genre_classification.jamendo_json import (
+    read_flag,
+    read_int,
+    read_list,
+    read_object,
+    read_text,
+)
+
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 API_ROOT = "https://api.jamendo.com/v3.0"
 JAMENDO_HOST = "jamendo.com"
@@ -27,6 +36,8 @@ COVER_IMAGE_SIZE = 200
 LANGUAGE_CODE_LENGTH = 2
 REQUEST_TIMEOUT_SECONDS = 60.0
 MAX_FILENAME_STEM = 80
+MAX_RECOMMENDATION_SEEDS = 5
+MAX_ARTIST_FILTER = 50
 
 SUCCESS_STATUS = "success"
 RESPONSE_FORMAT = "json"
@@ -35,27 +46,44 @@ FULL_COUNT = "true"
 FEATURED_FLAG = "1"
 INCLUDE_MUSICINFO = "musicinfo"
 TAG_MODE_ALL = "all"
-TRUE_TEXT = "true"
 FILENAME_FALLBACK = "track"
+LIBRARY_ORDER = "updatedate_desc"
+POSITION_ORDER = "track_position"
+VALUE_SEPARATOR = " "
 
 MISSING_CLIENT_ID = "Jamendo client id is missing."
+NOT_LOGGED_IN = "You are not logged in to Jamendo."
 UNSUPPORTED_FORMAT = "Unsupported audio format."
 UNSUPPORTED_ORDER = "Unsupported sort order."
 UNSUPPORTED_FILTER = "Unsupported search filter."
+UNSUPPORTED_ACTION = "Unsupported Jamendo action."
 INVALID_PAGE = "Page size or offset is invalid."
 INVALID_DURATION = "Duration range is invalid."
 INVALID_LANGUAGE = "Lyrics language must be a two-letter code."
+INVALID_ID = "Jamendo ids must be numbers."
 REQUEST_FAILED = "Jamendo request failed."
 INVALID_JSON = "Jamendo returned invalid JSON."
 INVALID_RESPONSE = "Jamendo returned an unexpected response."
+MISSING_USER = "Jamendo did not return the logged-in user."
 UNREACHABLE = "Could not reach Jamendo."
 UNEXPECTED_HOST = "Refusing a URL that is not on Jamendo."
+
+type TagMode = Literal["all", "any"]
+type VocalInstrumental = Literal["vocal", "instrumental"]
+type AcousticElectric = Literal["acoustic", "electric"]
+type Gender = Literal["male", "female"]
+type Speed = Literal["verylow", "low", "medium", "high", "veryhigh"]
+type AudioFormat = Literal["mp31", "mp32", "ogg", "flac"]
+type TrackRelation = Literal["favorite", "like", "review"]
+type TrackMark = Literal["favorite", "like"]
 
 TAG_MODE_VALUES = frozenset({TAG_MODE_ALL, "any"})
 VOCAL_VALUES = frozenset({"vocal", "instrumental"})
 ACOUSTIC_VALUES = frozenset({"acoustic", "electric"})
 GENDER_VALUES = frozenset({"male", "female"})
 SPEED_VALUES = frozenset({"verylow", "low", "medium", "high", "veryhigh"})
+TRACK_RELATIONS = frozenset({"favorite", "like", "review"})
+TRACK_MARKS = frozenset({"favorite", "like"})
 ORDERS = frozenset(
     {
         "relevance",
@@ -67,6 +95,16 @@ ORDERS = frozenset(
         "name",
     },
 )
+ALBUM_ORDERS = frozenset(
+    {
+        "popularity_total",
+        "popularity_month",
+        "popularity_week",
+        "releasedate_desc",
+        "name",
+        "artist_name",
+    },
+)
 TAG_SEPARATORS = frozenset("+ \t")
 UNSAFE_FILENAME_CHARACTERS = frozenset('<>:"/\\|?*')
 AUDIO_FORMAT_DETAILS: dict[str, tuple[str, str]] = {
@@ -75,13 +113,14 @@ AUDIO_FORMAT_DETAILS: dict[str, tuple[str, str]] = {
     "ogg": ("ogg", "audio/ogg"),
     "flac": ("flac", "audio/flac"),
 }
-
-type TagMode = Literal["all", "any"]
-type VocalInstrumental = Literal["vocal", "instrumental"]
-type AcousticElectric = Literal["acoustic", "electric"]
-type Gender = Literal["male", "female"]
-type Speed = Literal["verylow", "low", "medium", "high", "veryhigh"]
-type AudioFormat = Literal["mp31", "mp32", "ogg", "flac"]
+# Album tracks leave out what they share with their album; these fill it in (track key: album key).
+ALBUM_TRACK_DEFAULTS = {
+    "artist_name": "artist_name",
+    "artist_id": "artist_id",
+    "album_name": "name",
+    "album_id": "id",
+    "image": "image",
+}
 
 
 class JamendoError(Exception):
@@ -165,12 +204,14 @@ class TrackQuery:
         sound: Timbre and performance filters.
         span: Featured flag and duration window.
         page: Sort order, audio format, and result window.
+        artist_ids: Only return tracks by these Jamendo artist ids; empty for any artist.
     """
 
     text: TextFilters = field(default_factory=TextFilters)
     sound: SoundFilters = field(default_factory=SoundFilters)
     span: RangeFilters = field(default_factory=RangeFilters)
     page: PageRequest = field(default_factory=PageRequest)
+    artist_ids: tuple[str, ...] = ()
 
     def page_at(self, offset: int) -> TrackQuery:
         """Return a copy of this query starting at another offset.
@@ -196,6 +237,60 @@ class TrackQuery:
         _apply_text(params, self.text)
         _apply_sound(params, self.sound)
         _apply_span(params, self.span)
+        if self.artist_ids:
+            params["artist_id"] = VALUE_SEPARATOR.join(self.artist_ids)
+        return params
+
+
+@dataclass(frozen=True, slots=True)
+class AlbumQuery:
+    """A paginated Jamendo album search.
+
+    Attributes:
+        name: Text to look for in album names.
+        artist: Artist name to match.
+        order: Jamendo album sort order.
+        limit: Maximum number of albums on the page.
+        offset: Index of the first album on the page.
+    """
+
+    name: str = ""
+    artist: str = ""
+    order: str = "popularity_total"
+    limit: int = DEFAULT_PAGE_SIZE
+    offset: int = MIN_OFFSET
+
+    def page_at(self, offset: int) -> AlbumQuery:
+        """Return a copy of this query starting at another offset.
+
+        Args:
+            offset: Index of the first album of the new page.
+
+        Returns:
+            A query identical to this one except for the offset.
+        """
+        return replace(self, offset=offset)
+
+    def to_params(self, client_id: str) -> dict[str, str]:
+        """Build the query parameters for the albums endpoint.
+
+        Args:
+            client_id: Jamendo client id to send with the request.
+
+        Returns:
+            Query parameters for the albums endpoint.
+        """
+        params = {
+            "client_id": client_id,
+            "format": RESPONSE_FORMAT,
+            "limit": str(self.limit),
+            "offset": str(self.offset),
+            "fullcount": FULL_COUNT,
+            "imagesize": str(COVER_IMAGE_SIZE),
+            "order": self.order,
+        }
+        _assign(params, "namesearch", self.name)
+        _assign(params, "artist_name", self.artist)
         return params
 
 
@@ -215,6 +310,8 @@ class Track:
         image_url: Cover image URL, empty when unavailable.
         license_url: Creative Commons license URL, empty when unknown.
         genres: Genre tags of the track.
+        artist_id: Jamendo artist id, empty when unknown.
+        album_id: Jamendo album id, empty when unknown or for singles.
     """
 
     id: str
@@ -228,6 +325,8 @@ class Track:
     image_url: str
     license_url: str
     genres: tuple[str, ...] = ()
+    artist_id: str = ""
+    album_id: str = ""
 
     @property
     def can_download(self) -> bool:
@@ -289,8 +388,104 @@ class TrackAudio:
         return audio_mime(self.audio_format)
 
 
+@dataclass(frozen=True, slots=True)
+class Album:
+    """A Jamendo album.
+
+    Attributes:
+        id: Jamendo album id.
+        name: Album title.
+        artist_name: Name of the artist, empty when unknown.
+        artist_id: Jamendo artist id, empty when unknown.
+        release_date: Release date as ``yyyy-mm-dd``, empty when unknown.
+        image_url: Cover image URL, empty when unavailable.
+    """
+
+    id: str
+    name: str
+    artist_name: str = ""
+    artist_id: str = ""
+    release_date: str = ""
+    image_url: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class AlbumPage:
+    """One page of Jamendo album search results.
+
+    Attributes:
+        albums: Albums on this page.
+        total: Number of albums matching the whole search.
+        offset: Index of the first album on this page.
+        limit: Maximum number of albums per page.
+    """
+
+    albums: tuple[Album, ...]
+    total: int
+    offset: int
+    limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class Artist:
+    """A Jamendo artist.
+
+    Attributes:
+        id: Jamendo artist id.
+        name: Artist name.
+        image_url: Picture URL, empty when unavailable.
+    """
+
+    id: str
+    name: str
+    image_url: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Playlist:
+    """A Jamendo playlist.
+
+    Attributes:
+        id: Jamendo playlist id.
+        name: Playlist name.
+        user_name: Name of the user who made it, empty when unknown.
+        creation_date: Creation date as ``yyyy-mm-dd``, empty when unknown.
+    """
+
+    id: str
+    name: str
+    user_name: str = ""
+    creation_date: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class JamendoUser:
+    """A Jamendo user account.
+
+    Attributes:
+        id: Jamendo user id.
+        name: Login name.
+        display_name: Name shown on Jamendo, empty when unset.
+        image_url: Avatar URL, empty when unavailable.
+    """
+
+    id: str
+    name: str
+    display_name: str = ""
+    image_url: str = ""
+
+    @property
+    def label(self) -> str:
+        """The name to show for this user.
+
+        Returns:
+            The display name, or the login name when there is none.
+        """
+        return self.display_name or self.name
+
+
 class JamendoClient:
-    """HTTP client for the Jamendo tracks API."""
+    """HTTP client for the Jamendo API."""
 
     def __init__(
         self,
@@ -315,7 +510,7 @@ class JamendoClient:
         self._client_id = stripped
         self._http = _new_http() if http is None else http
         self._owns_http = http is None
-        self._tracks_url = f"{base_url.rstrip('/')}/tracks/"
+        self._base_url = base_url.rstrip("/")
 
     def close(self) -> None:
         """Close the HTTP client when this object created it."""
@@ -348,8 +543,239 @@ class JamendoClient:
             The requested page of tracks.
         """
         _validate(query)
-        body = self._read(self._tracks_url, query.to_params(self._client_id))
-        return _parse_page(_decode(body), offset=query.page.offset, limit=query.page.limit)
+        headers, results = self._results("tracks", query.to_params(self._client_id))
+        tracks = _parse_all(results, _try_parse_track)
+        return _track_page(headers, tracks, query.page)
+
+    def similar_tracks(self, track_id: str, page: PageRequest) -> TrackPage:
+        """Return tracks that Jamendo considers similar to a track, most similar first.
+
+        Args:
+            track_id: Jamendo id of the track to find neighbours of.
+            page: Audio format and result window; the sort order is ignored.
+
+        Returns:
+            The requested page of similar tracks.
+        """
+        _validate_page(page)
+        params = _media_params(self._client_id, page.audio_format)
+        params |= {
+            "id": _checked_id(track_id),
+            "limit": str(page.limit),
+            "offset": str(page.offset),
+            "imagesize": str(COVER_IMAGE_SIZE),
+            "include": INCLUDE_MUSICINFO,
+        }
+        headers, results = self._results("tracks/similar", params)
+        return _track_page(headers, _parse_all(results, _try_parse_track), page)
+
+    def recommend(
+        self,
+        seeds: tuple[Track, ...],
+        page: PageRequest,
+        exclude: frozenset[str] = frozenset(),
+    ) -> tuple[Track, ...]:
+        """Mix the tracks similar to a few seed tracks into one list.
+
+        The similar tracks of every seed are interleaved so that each seed contributes, and
+        seeds, excluded ids, and repeats are dropped.
+
+        Args:
+            seeds: Tracks to start from; only the first few are used.
+            page: Audio format and number of tracks to return.
+            exclude: Ids of tracks to leave out, e.g. ones the user already knows.
+
+        Returns:
+            Up to ``page.limit`` recommended tracks.
+        """
+        chosen = seeds[:MAX_RECOMMENDATION_SEEDS]
+        request = replace(page, offset=MIN_OFFSET)
+        batches = [self.similar_tracks(seed.id, request).tracks for seed in chosen]
+        known = exclude | {seed.id for seed in chosen}
+        return _interleave(batches, known, page.limit)
+
+    def search_albums(self, query: AlbumQuery) -> AlbumPage:
+        """Return one page of albums matching a query.
+
+        Args:
+            query: Search to run.
+
+        Returns:
+            The requested page of albums.
+        """
+        _validate_album_query(query)
+        headers, results = self._results("albums", query.to_params(self._client_id))
+        albums = _parse_all(results, _parse_album)
+        return AlbumPage(
+            albums=albums,
+            total=_total(headers, len(albums)),
+            offset=query.offset,
+            limit=query.limit,
+        )
+
+    def album_tracks(self, album_id: str, audio_format: AudioFormat) -> tuple[Track, ...]:
+        """Return the tracks of an album in album order.
+
+        Args:
+            album_id: Jamendo album id.
+            audio_format: Audio format used for streaming and downloads.
+
+        Returns:
+            The album's tracks.
+        """
+        params = self._listing_params(album_id, audio_format)
+        _headers, results = self._results("albums/tracks", params)
+        return _album_tracks(results)
+
+    def playlist_tracks(self, playlist_id: str, audio_format: AudioFormat) -> tuple[Track, ...]:
+        """Return the tracks of a playlist in playlist order.
+
+        Args:
+            playlist_id: Jamendo playlist id.
+            audio_format: Audio format used for streaming and downloads.
+
+        Returns:
+            The playlist's tracks.
+        """
+        params = self._listing_params(playlist_id, audio_format)
+        _headers, results = self._results("playlists/tracks", params)
+        return _parse_all(_nested_items(results, "tracks"), _try_parse_track)
+
+    def user_playlists(self, user_id: str, limit: int = MAX_PAGE_SIZE) -> tuple[Playlist, ...]:
+        """Return the playlists a user made.
+
+        Args:
+            user_id: Jamendo user id.
+            limit: Maximum number of playlists to return.
+
+        Returns:
+            The user's playlists.
+        """
+        params = self._account_params(None, limit)
+        params["user_id"] = _checked_id(user_id)
+        _headers, results = self._results("playlists", params)
+        return _parse_all(results, _parse_playlist)
+
+    def current_user(self, access_token: str) -> JamendoUser:
+        """Return the user an access token belongs to.
+
+        Args:
+            access_token: OAuth access token of the user.
+
+        Returns:
+            The logged-in user.
+
+        Raises:
+            JamendoError: If Jamendo does not return a user.
+        """
+        params = self._account_params(access_token, MIN_PAGE_SIZE)
+        _headers, results = self._results("users", params)
+        users = _parse_all(results, _parse_user)
+        if not users:
+            raise JamendoError(MISSING_USER)
+        return users[0]
+
+    def user_tracks(
+        self,
+        access_token: str,
+        relations: tuple[TrackRelation, ...],
+        page: PageRequest,
+    ) -> tuple[Track, ...]:
+        """Return the tracks a user marked, most recently marked first.
+
+        Args:
+            access_token: OAuth access token of the user.
+            relations: Marks to include (favorite, like, review); empty for all of them.
+            page: Audio format and result window; the sort order is ignored.
+
+        Returns:
+            The user's marked tracks.
+
+        Raises:
+            JamendoError: If a relation is not supported.
+        """
+        _validate_page(page)
+        if not all(relation in TRACK_RELATIONS for relation in relations):
+            raise JamendoError(UNSUPPORTED_FILTER)
+        params = self._account_params(access_token, page.limit)
+        params |= _media_params(self._client_id, page.audio_format)
+        params |= {
+            "offset": str(page.offset),
+            "order": LIBRARY_ORDER,
+            "track_type": TRACK_TYPES,
+            "album_imagesize": str(COVER_IMAGE_SIZE),
+        }
+        if relations:
+            params["relation"] = VALUE_SEPARATOR.join(relations)
+        _headers, results = self._results("users/tracks", params)
+        return _parse_all(_nested_items(results, "tracks"), _try_parse_track)
+
+    def followed_artists(
+        self,
+        access_token: str,
+        limit: int = MAX_PAGE_SIZE,
+    ) -> tuple[Artist, ...]:
+        """Return the artists a user is a fan of, most recently followed first.
+
+        Args:
+            access_token: OAuth access token of the user.
+            limit: Maximum number of artists to return.
+
+        Returns:
+            The followed artists.
+        """
+        params = self._account_params(access_token, limit)
+        params["order"] = LIBRARY_ORDER
+        _headers, results = self._results("users/artists", params)
+        return _parse_all(_nested_items(results, "artists"), _parse_artist)
+
+    def saved_albums(self, access_token: str, limit: int = MAX_PAGE_SIZE) -> tuple[Album, ...]:
+        """Return the albums a user added to "my albums", most recently added first.
+
+        Args:
+            access_token: OAuth access token of the user.
+            limit: Maximum number of albums to return.
+
+        Returns:
+            The saved albums.
+        """
+        params = self._account_params(access_token, limit)
+        params |= {"order": LIBRARY_ORDER, "album_imagesize": str(COVER_IMAGE_SIZE)}
+        _headers, results = self._results("users/albums", params)
+        return _parse_all(_nested_items(results, "albums"), _parse_album)
+
+    def mark_track(self, access_token: str, track_id: str, mark: TrackMark) -> None:
+        """Add a track to the user's favorites or likes.
+
+        Args:
+            access_token: OAuth access token of the user.
+            track_id: Jamendo track id.
+            mark: Whether to favorite or like the track.
+
+        Raises:
+            JamendoError: If the mark is not supported.
+        """
+        if mark not in TRACK_MARKS:
+            raise JamendoError(UNSUPPORTED_ACTION)
+        self._write(f"setuser/{mark}", access_token, {"track_id": _checked_id(track_id)})
+
+    def follow_artist(self, access_token: str, artist_id: str) -> None:
+        """Make the user a fan of an artist.
+
+        Args:
+            access_token: OAuth access token of the user.
+            artist_id: Jamendo artist id.
+        """
+        self._write("setuser/fan", access_token, {"artist_id": _checked_id(artist_id)})
+
+    def save_album(self, access_token: str, album_id: str) -> None:
+        """Add an album to the user's "my albums".
+
+        Args:
+            access_token: OAuth access token of the user.
+            album_id: Jamendo album id.
+        """
+        self._write("setuser/myalbum", access_token, {"album_id": _checked_id(album_id)})
 
     def download(self, url: str) -> bytes:
         """Download audio bytes from a Jamendo URL.
@@ -360,14 +786,115 @@ class JamendoClient:
         Returns:
             The audio file contents.
         """
-        return self._read(url, None)
+        return self._send("GET", url, params=None)
 
-    def _read(self, url: str, params: Mapping[str, str] | None) -> bytes:
-        """Fetch a Jamendo URL and return the response body.
+    def _listing_params(self, listing_id: str, audio_format: AudioFormat) -> dict[str, str]:
+        """Build the parameters that list the tracks of one album or playlist.
 
         Args:
+            listing_id: Jamendo album or playlist id.
+            audio_format: Audio format used for streaming and downloads.
+
+        Returns:
+            Query parameters for an album or playlist tracks endpoint.
+
+        Raises:
+            JamendoError: If the audio format is not supported.
+        """
+        if audio_format not in AUDIO_FORMAT_DETAILS:
+            raise JamendoError(UNSUPPORTED_FORMAT)
+        params = _media_params(self._client_id, audio_format)
+        params |= {
+            "id": _checked_id(listing_id),
+            "order": POSITION_ORDER,
+            "imagesize": str(COVER_IMAGE_SIZE),
+        }
+        return params
+
+    def _account_params(self, access_token: str | None, limit: int) -> dict[str, str]:
+        """Build the parameters shared by requests about one user.
+
+        Args:
+            access_token: OAuth access token of the user, or None when not needed.
+            limit: Maximum number of results.
+
+        Returns:
+            Query parameters with the client id, format, limit, and token.
+
+        Raises:
+            JamendoError: If the token is blank or the limit is out of range.
+        """
+        if not MIN_PAGE_SIZE <= limit <= MAX_PAGE_SIZE:
+            raise JamendoError(INVALID_PAGE)
+        params = {"client_id": self._client_id, "format": RESPONSE_FORMAT, "limit": str(limit)}
+        if access_token is not None:
+            params["access_token"] = _checked_token(access_token)
+        return params
+
+    def _results(
+        self,
+        path: str,
+        params: Mapping[str, str],
+    ) -> tuple[dict[str, object], list[object]]:
+        """Call a read endpoint and return its headers and results.
+
+        Args:
+            path: Endpoint path below the API root, e.g. ``albums/tracks``.
+            params: Query parameters.
+
+        Returns:
+            The ``headers`` object and the ``results`` array of the response.
+        """
+        payload = _decode(self._send("GET", self._url(path), params=params))
+        headers = _as_dict(payload.get("headers"))
+        _raise_for_status(headers)
+        return headers, _as_list(payload.get("results"))
+
+    def _write(self, path: str, access_token: str, fields: Mapping[str, str]) -> None:
+        """Call a write endpoint on behalf of the user.
+
+        Args:
+            path: Endpoint path below the API root, e.g. ``setuser/like``.
+            access_token: OAuth access token of the user.
+            fields: Endpoint-specific form fields.
+        """
+        data = {
+            "client_id": self._client_id,
+            "format": RESPONSE_FORMAT,
+            "access_token": _checked_token(access_token),
+            **fields,
+        }
+        payload = _decode(self._send("POST", self._url(path), data=data))
+        _raise_for_status(_as_dict(payload.get("headers")))
+
+    def _url(self, path: str) -> str:
+        """Return the URL of an endpoint.
+
+        Args:
+            path: Endpoint path below the API root.
+
+        Returns:
+            The endpoint URL with a trailing slash.
+        """
+        return f"{self._base_url}/{path}/"
+
+    def _send(
+        self,
+        method: Literal["GET", "POST"],
+        url: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        data: Mapping[str, str] | None = None,
+    ) -> bytes:
+        """Send a request to Jamendo and return the response body.
+
+        POST requests carry the access token, so they never follow redirects.
+
+        Args:
+            method: HTTP method.
             url: Jamendo media or API URL.
             params: Query parameters to send, if any.
+            data: Form fields to send, if any.
 
         Returns:
             The response body.
@@ -379,20 +906,27 @@ class JamendoClient:
         if not is_jamendo_media_url(url):
             raise JamendoError(UNEXPECTED_HOST)
         try:
-            response = self._http.get(url, params=params)
-            response.raise_for_status()
+            response = self._http.request(
+                method,
+                url,
+                params=params,
+                data=data,
+                follow_redirects=method == "GET",
+            )
         except httpx.HTTPError as exc:
             raise JamendoError(UNREACHABLE) from exc
         if not is_jamendo_media_url(str(response.url)):
             raise JamendoError(UNEXPECTED_HOST)
+        if not response.is_success:
+            raise JamendoError(_failure_message(response.content))
         return response.content
 
 
-def configured_client_id(*candidates: object) -> str | None:
-    """Return the first non-empty string among client id candidates.
+def configured_value(*candidates: object) -> str | None:
+    """Return the first non-empty string among setting candidates.
 
     Args:
-        *candidates: Possible client ids, e.g. from the environment or secrets.
+        *candidates: Possible values, e.g. from the environment or secrets.
 
     Returns:
         The first non-blank candidate without surrounding whitespace, or None.
@@ -490,8 +1024,26 @@ def _new_http() -> httpx.Client:
     return httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True)
 
 
+def _media_params(client_id: str, audio_format: str) -> dict[str, str]:
+    """Build the parameters shared by every request that returns tracks.
+
+    Args:
+        client_id: Jamendo client id.
+        audio_format: Audio format used for streaming and downloads.
+
+    Returns:
+        Client id, response format, and audio format parameters.
+    """
+    return {
+        "client_id": client_id,
+        "format": RESPONSE_FORMAT,
+        "audioformat": audio_format,
+        "audiodlformat": audio_format,
+    }
+
+
 def _page_params(client_id: str, page: PageRequest) -> dict[str, str]:
-    """Build the query parameters shared by every search.
+    """Build the query parameters shared by every track search.
 
     Args:
         client_id: Jamendo client id.
@@ -500,19 +1052,17 @@ def _page_params(client_id: str, page: PageRequest) -> dict[str, str]:
     Returns:
         Base query parameters.
     """
-    return {
-        "client_id": client_id,
-        "format": RESPONSE_FORMAT,
+    params = _media_params(client_id, page.audio_format)
+    params |= {
         "limit": str(page.limit),
         "offset": str(page.offset),
         "fullcount": FULL_COUNT,
-        "audioformat": page.audio_format,
-        "audiodlformat": page.audio_format,
         "imagesize": str(COVER_IMAGE_SIZE),
         "include": INCLUDE_MUSICINFO,
         "order": page.order,
         "type": TRACK_TYPES,
     }
+    return params
 
 
 def _apply_text(params: dict[str, str], filters: TextFilters) -> None:
@@ -618,6 +1168,42 @@ def _language(value: str | None) -> str | None:
     return stripped
 
 
+def _checked_id(value: str) -> str:
+    """Require a numeric Jamendo id.
+
+    Args:
+        value: Raw id.
+
+    Returns:
+        The id without surrounding whitespace.
+
+    Raises:
+        JamendoError: If the id is not a number.
+    """
+    stripped = value.strip()
+    if not (stripped.isascii() and stripped.isdigit()):
+        raise JamendoError(INVALID_ID)
+    return stripped
+
+
+def _checked_token(access_token: str) -> str:
+    """Require a non-blank access token.
+
+    Args:
+        access_token: Raw OAuth access token.
+
+    Returns:
+        The token without surrounding whitespace.
+
+    Raises:
+        JamendoError: If the token is blank.
+    """
+    stripped = access_token.strip()
+    if not stripped:
+        raise JamendoError(NOT_LOGGED_IN)
+    return stripped
+
+
 def _validate(query: TrackQuery) -> None:
     """Check that a query only uses supported values.
 
@@ -632,6 +1218,36 @@ def _validate(query: TrackQuery) -> None:
         raise JamendoError(message)
 
 
+def _validate_page(page: PageRequest) -> None:
+    """Check a result window and audio format.
+
+    Args:
+        page: Result window to check.
+
+    Raises:
+        JamendoError: If the window or the format is invalid.
+    """
+    if not _page_ok(page.limit, page.offset):
+        raise JamendoError(INVALID_PAGE)
+    if page.audio_format not in AUDIO_FORMAT_DETAILS:
+        raise JamendoError(UNSUPPORTED_FORMAT)
+
+
+def _validate_album_query(query: AlbumQuery) -> None:
+    """Check that an album query only uses supported values.
+
+    Args:
+        query: Query to check.
+
+    Raises:
+        JamendoError: If the window or the sort order is invalid.
+    """
+    if not _page_ok(query.limit, query.offset):
+        raise JamendoError(INVALID_PAGE)
+    if query.order not in ALBUM_ORDERS:
+        raise JamendoError(UNSUPPORTED_ORDER)
+
+
 def _validation_error(query: TrackQuery) -> str | None:
     """Find the first problem in a query.
 
@@ -644,7 +1260,7 @@ def _validation_error(query: TrackQuery) -> str | None:
     page = query.page
     language = _language(query.text.language)
     checks = (
-        (_page_ok(page), INVALID_PAGE),
+        (_page_ok(page.limit, page.offset), INVALID_PAGE),
         (page.audio_format in AUDIO_FORMAT_DETAILS, UNSUPPORTED_FORMAT),
         (page.order in ORDERS, UNSUPPORTED_ORDER),
         (query.text.tag_mode in TAG_MODE_VALUES, UNSUPPORTED_FILTER),
@@ -653,6 +1269,7 @@ def _validation_error(query: TrackQuery) -> str | None:
         (_known(query.sound.gender, GENDER_VALUES), UNSUPPORTED_FILTER),
         (_all_known(query.sound.speeds, SPEED_VALUES), UNSUPPORTED_FILTER),
         (_tags_ok(query.text.tags), UNSUPPORTED_FILTER),
+        (_artist_ids_ok(query.artist_ids), INVALID_ID),
         (_language_ok(language), INVALID_LANGUAGE),
         (_duration_ok(query.span.duration_min, query.span.duration_max), INVALID_DURATION),
     )
@@ -662,17 +1279,17 @@ def _validation_error(query: TrackQuery) -> str | None:
     return None
 
 
-def _page_ok(page: PageRequest) -> bool:
+def _page_ok(limit: int, offset: int) -> bool:
     """Check the page size and offset.
 
     Args:
-        page: Result window to check.
+        limit: Maximum number of results.
+        offset: Index of the first result.
 
     Returns:
         True when the limit is within bounds and the offset is not negative.
     """
-    limit_ok = MIN_PAGE_SIZE <= page.limit <= MAX_PAGE_SIZE
-    return limit_ok and page.offset >= MIN_OFFSET
+    return MIN_PAGE_SIZE <= limit <= MAX_PAGE_SIZE and offset >= MIN_OFFSET
 
 
 def _known(value: str | None, allowed: frozenset[str]) -> bool:
@@ -699,6 +1316,20 @@ def _all_known(values: tuple[str, ...], allowed: frozenset[str]) -> bool:
         True when all values are allowed.
     """
     return all(item in allowed for item in values)
+
+
+def _artist_ids_ok(artist_ids: tuple[str, ...]) -> bool:
+    """Check the artist filter.
+
+    Args:
+        artist_ids: Artist ids to check.
+
+    Returns:
+        True when there are not too many ids and each one is a number.
+    """
+    if len(artist_ids) > MAX_ARTIST_FILTER:
+        return False
+    return all(item.isascii() and item.isdigit() for item in artist_ids)
 
 
 def _tags_ok(tags: tuple[str, ...]) -> bool:
@@ -773,30 +1404,47 @@ def _decode(body: bytes) -> dict[str, object]:
     """
     try:
         payload = json.loads(body)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         raise JamendoError(INVALID_JSON) from exc
     return _as_dict(payload)
 
 
-def _parse_page(payload: dict[str, object], *, offset: int, limit: int) -> TrackPage:
-    """Turn an API response into a page of tracks.
+def _failure_message(body: bytes) -> str:
+    """Pick the error message to show for an HTTP error response.
 
     Args:
-        payload: Decoded API response.
-        offset: Offset of the request.
-        limit: Page size of the request.
+        body: Raw response body.
 
     Returns:
-        The page of usable tracks.
+        The message Jamendo put in the body, or a generic one when there is none.
     """
-    headers = _as_dict(payload.get("headers"))
-    _raise_for_status(headers)
-    tracks = _parse_tracks(_as_list(payload.get("results")))
+    try:
+        payload = read_object(json.loads(body))
+    except ValueError:
+        return UNREACHABLE
+    headers = None if payload is None else read_object(payload.get("headers"))
+    message = None if headers is None else read_text(headers.get("error_message"))
+    return message or UNREACHABLE
+
+
+def _track_page(
+    headers: Mapping[str, object], tracks: tuple[Track, ...], page: PageRequest
+) -> TrackPage:
+    """Wrap parsed tracks in a page.
+
+    Args:
+        headers: The ``headers`` object of the API response.
+        tracks: Parsed tracks.
+        page: Request that produced them.
+
+    Returns:
+        The page of tracks.
+    """
     return TrackPage(
         tracks=tracks,
         total=_total(headers, len(tracks)),
-        offset=offset,
-        limit=limit,
+        offset=page.offset,
+        limit=page.limit,
     )
 
 
@@ -823,7 +1471,7 @@ def _error_message(headers: Mapping[str, object]) -> str:
     Returns:
         The API's message, or a generic one when it has none.
     """
-    message = _string(headers.get("error_message"))
+    message = read_text(headers.get("error_message"))
     return message or REQUEST_FAILED
 
 
@@ -835,43 +1483,119 @@ def _total(headers: Mapping[str, object], fallback: int) -> int:
         fallback: Value to use when the count is missing or invalid.
 
     Returns:
-        The number of tracks matching the whole search.
+        The number of results matching the whole search.
     """
-    parsed = _whole_number(headers.get("results_fullcount"))
+    parsed = read_int(headers.get("results_fullcount"))
     if parsed is None or parsed < MIN_OFFSET:
         return fallback
     return parsed
 
 
-def _parse_tracks(results: list[object]) -> tuple[Track, ...]:
-    """Parse result items, skipping the ones that are not usable tracks.
+def _parse_all[T](items: list[object], parse: Callable[[object], T | None]) -> tuple[T, ...]:
+    """Parse result items, skipping the ones that are not usable.
+
+    Args:
+        items: Raw result items.
+        parse: Parser returning None for unusable items.
+
+    Returns:
+        The usable parsed items.
+    """
+    parsed: list[T] = []
+    for item in items:
+        value = parse(item)
+        if value is not None:
+            parsed.append(value)
+    return tuple(parsed)
+
+
+def _nested_items(results: list[object], key: str) -> list[object]:
+    """Collect the items every result lists under a key.
+
+    Endpoints such as ``users/tracks`` return the user with their tracks nested inside.
 
     Args:
         results: Raw result items.
+        key: Name of the nested array, e.g. ``tracks``.
 
     Returns:
-        The usable tracks.
+        The nested items of all results, in order.
+    """
+    items: list[object] = []
+    for result in results:
+        raw = read_object(result)
+        nested = None if raw is None else read_list(raw.get(key))
+        if nested is not None:
+            items.extend(nested)
+    return items
+
+
+def _album_tracks(results: list[object]) -> tuple[Track, ...]:
+    """Parse the tracks nested in album results, filling in what they share with the album.
+
+    Args:
+        results: Raw album items with nested tracks.
+
+    Returns:
+        The usable tracks of all albums.
     """
     tracks: list[Track] = []
-    for item in results:
-        track = _try_parse_track(item)
-        if track is not None:
-            tracks.append(track)
+    for result in results:
+        album = read_object(result)
+        if album is None:
+            continue
+        defaults = {key: album.get(source) for key, source in ALBUM_TRACK_DEFAULTS.items()}
+        for item in read_list(album.get("tracks")) or []:
+            track = _try_parse_track(item, defaults)
+            if track is not None:
+                tracks.append(track)
     return tuple(tracks)
 
 
-def _try_parse_track(item: object) -> Track | None:
-    """Parse one result item.
+def _interleave(
+    batches: list[tuple[Track, ...]],
+    exclude: frozenset[str],
+    limit: int,
+) -> tuple[Track, ...]:
+    """Take tracks from each batch in turn, skipping excluded ids and repeats.
 
     Args:
-        item: Raw result item.
+        batches: Lists of tracks to mix.
+        exclude: Track ids to leave out.
+        limit: Maximum number of tracks to return.
+
+    Returns:
+        The mixed tracks.
+    """
+    seen = set(exclude)
+    picked: list[Track] = []
+    for row in zip_longest(*batches):
+        for track in row:
+            if track is None or track.id in seen:
+                continue
+            seen.add(track.id)
+            picked.append(track)
+            if len(picked) >= limit:
+                return tuple(picked)
+    return tuple(picked)
+
+
+def _try_parse_track(item: object, defaults: Mapping[str, object] | None = None) -> Track | None:
+    """Parse one track item.
+
+    Args:
+        item: Raw track item.
+        defaults: Values to use for fields the item leaves blank, e.g. from its album.
 
     Returns:
         The track, or None when required fields are missing.
     """
-    raw = _dict_or_none(item)
+    raw = read_object(item)
     if raw is None:
         return None
+    for key, value in (defaults or {}).items():
+        if read_text(raw.get(key)) is None:
+            raw[key] = value
     identity = _identity(raw)
     audio_url = _jamendo_url(raw.get("audio"))
     if identity is None or audio_url is None:
@@ -899,7 +1623,8 @@ def _track_from(
     Returns:
         The track.
     """
-    duration = _whole_number(raw.get("duration"))
+    duration = read_int(raw.get("duration"))
+    image_url = _jamendo_url(raw.get("image")) or _jamendo_url(raw.get("album_image"))
     return Track(
         id=track_id,
         name=name,
@@ -908,10 +1633,12 @@ def _track_from(
         duration=MIN_DURATION_SECONDS if duration is None else duration,
         audio_url=audio_url,
         download_url=_jamendo_url(raw.get("audiodownload")) or "",
-        download_allowed=_flag(raw.get("audiodownload_allowed")),
-        image_url=_jamendo_url(raw.get("image")) or "",
+        download_allowed=read_flag(raw.get("audiodownload_allowed")),
+        image_url=image_url or "",
         license_url=_optional_text(raw.get("license_ccurl")),
         genres=_genres(raw),
+        artist_id=_optional_text(raw.get("artist_id")),
+        album_id=_optional_text(raw.get("album_id")),
     )
 
 
@@ -924,9 +1651,9 @@ def _identity(raw: Mapping[str, object]) -> tuple[str, str, str] | None:
     Returns:
         The id, title, and artist, or None when any is missing.
     """
-    track_id = _string(raw.get("id"))
-    name = _string(raw.get("name"))
-    artist_name = _string(raw.get("artist_name"))
+    track_id = read_text(raw.get("id"))
+    name = read_text(raw.get("name"))
+    artist_name = read_text(raw.get("artist_name"))
     if track_id is None or name is None or artist_name is None:
         return None
     return track_id, name, artist_name
@@ -941,12 +1668,112 @@ def _genres(raw: Mapping[str, object]) -> tuple[str, ...]:
     Returns:
         The non-blank genre names.
     """
-    info = _dict_or_none(raw.get("musicinfo"))
-    tags = None if info is None else _dict_or_none(info.get("tags"))
-    genres = None if tags is None else tags.get("genres")
-    if not isinstance(genres, list):
+    info = read_object(raw.get("musicinfo"))
+    tags = None if info is None else read_object(info.get("tags"))
+    genres = None if tags is None else read_list(tags.get("genres"))
+    if genres is None:
         return ()
     return tuple(item.strip() for item in genres if isinstance(item, str) and item.strip())
+
+
+def _id_and_name(item: object) -> tuple[dict[str, object], str, str] | None:
+    """Read the object, id, and name every catalog item has.
+
+    Args:
+        item: Raw result item.
+
+    Returns:
+        The object, its id, and its name, or None when any of them is missing.
+    """
+    raw = read_object(item)
+    if raw is None:
+        return None
+    item_id = read_text(raw.get("id"))
+    name = read_text(raw.get("name"))
+    if item_id is None or name is None:
+        return None
+    return raw, item_id, name
+
+
+def _parse_album(item: object) -> Album | None:
+    """Parse one album item.
+
+    Args:
+        item: Raw album item.
+
+    Returns:
+        The album, or None when its id or name is missing.
+    """
+    found = _id_and_name(item)
+    if found is None:
+        return None
+    raw, album_id, name = found
+    return Album(
+        id=album_id,
+        name=name,
+        artist_name=_optional_text(raw.get("artist_name")),
+        artist_id=_optional_text(raw.get("artist_id")),
+        release_date=_optional_text(raw.get("releasedate")),
+        image_url=_jamendo_url(raw.get("image")) or "",
+    )
+
+
+def _parse_artist(item: object) -> Artist | None:
+    """Parse one artist item.
+
+    Args:
+        item: Raw artist item.
+
+    Returns:
+        The artist, or None when its id or name is missing.
+    """
+    found = _id_and_name(item)
+    if found is None:
+        return None
+    raw, artist_id, name = found
+    return Artist(id=artist_id, name=name, image_url=_jamendo_url(raw.get("image")) or "")
+
+
+def _parse_playlist(item: object) -> Playlist | None:
+    """Parse one playlist item.
+
+    Args:
+        item: Raw playlist item.
+
+    Returns:
+        The playlist, or None when its id or name is missing.
+    """
+    found = _id_and_name(item)
+    if found is None:
+        return None
+    raw, playlist_id, name = found
+    return Playlist(
+        id=playlist_id,
+        name=name,
+        user_name=_optional_text(raw.get("user_name")),
+        creation_date=_optional_text(raw.get("creationdate")),
+    )
+
+
+def _parse_user(item: object) -> JamendoUser | None:
+    """Parse one user item.
+
+    Args:
+        item: Raw user item.
+
+    Returns:
+        The user, or None when their id or name is missing.
+    """
+    found = _id_and_name(item)
+    if found is None:
+        return None
+    raw, user_id, name = found
+    return JamendoUser(
+        id=user_id,
+        name=name,
+        display_name=_optional_text(raw.get("dispname")),
+        image_url=_jamendo_url(raw.get("image")) or "",
+    )
 
 
 def _jamendo_url(value: object) -> str | None:
@@ -958,7 +1785,7 @@ def _jamendo_url(value: object) -> str | None:
     Returns:
         The URL, or None when it is missing or not on Jamendo.
     """
-    url = _string(value)
+    url = read_text(value)
     if url is None or not is_jamendo_media_url(url):
         return None
     return url
@@ -973,58 +1800,7 @@ def _optional_text(value: object) -> str:
     Returns:
         The text, or an empty string when it is missing.
     """
-    return _string(value) or ""
-
-
-def _flag(value: object) -> bool:
-    """Read a boolean flag that may be sent as text.
-
-    Args:
-        value: Raw value.
-
-    Returns:
-        True for ``True`` or the text "true", otherwise False.
-    """
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() == TRUE_TEXT
-    return False
-
-
-def _string(value: object) -> str | None:
-    """Read a non-blank string, accepting integers.
-
-    Args:
-        value: Raw value.
-
-    Returns:
-        The stripped text, or None when the value is blank or not text or a number.
-    """
-    if isinstance(value, str):
-        stripped = value.strip()
-        return stripped or None
-    if isinstance(value, int) and not isinstance(value, bool):
-        return str(value)
-    return None
-
-
-def _whole_number(value: object) -> int | None:
-    """Read a whole number that may be sent as text.
-
-    Args:
-        value: Raw value.
-
-    Returns:
-        The number, or None when the value is not one.
-    """
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.isdigit():
-        return int(value)
-    return None
+    return read_text(value) or ""
 
 
 def _as_dict(value: object) -> dict[str, object]:
@@ -1039,27 +1815,9 @@ def _as_dict(value: object) -> dict[str, object]:
     Raises:
         JamendoError: If the value is not an object.
     """
-    parsed = _dict_or_none(value)
+    parsed = read_object(value)
     if parsed is None:
         raise JamendoError(INVALID_RESPONSE)
-    return parsed
-
-
-def _dict_or_none(value: object) -> dict[str, object] | None:
-    """Read a JSON object.
-
-    Args:
-        value: Raw value.
-
-    Returns:
-        The object keeping only string keys, or None when the value is not an object.
-    """
-    if not isinstance(value, dict):
-        return None
-    parsed: dict[str, object] = {}
-    for key, item in value.items():
-        if isinstance(key, str):
-            parsed[key] = cast("object", item)
     return parsed
 
 
@@ -1075,9 +1833,10 @@ def _as_list(value: object) -> list[object]:
     Raises:
         JamendoError: If the value is not an array.
     """
-    if not isinstance(value, list):
+    parsed = read_list(value)
+    if parsed is None:
         raise JamendoError(INVALID_RESPONSE)
-    return [cast("object", item) for item in value]
+    return parsed
 
 
 def _audio_details(audio_format: str) -> tuple[str, str]:

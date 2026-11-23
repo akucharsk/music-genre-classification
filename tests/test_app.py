@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import time
 import wave
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Protocol, Self, override
@@ -15,27 +16,42 @@ from streamlit.testing.v1 import AppTest
 from music_genre_classification.classifiers import registry
 from music_genre_classification.jamendo import (
     UNREACHABLE,
+    Album,
+    AlbumPage,
+    AlbumQuery,
+    Artist,
     JamendoError,
+    JamendoUser,
+    PageRequest,
+    Playlist,
     Track,
+    TrackMark,
     TrackPage,
     TrackQuery,
+    TrackRelation,
 )
+from music_genre_classification.jamendo_auth import AccessToken, Account, OAuthSettings, new_state
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+pytestmark = pytest.mark.usefixtures("_no_jamendo_login")
+
 APP_PATH = Path(__file__).parents[1] / "src" / "music_genre_classification" / "app.py"
+APP_TIMEOUT_SECONDS = 30
+SECRET = "test-secret"
+ACCOUNT_KEY = "jamendo_account"
+TABS_KEY = "main-tabs"
 AUDIO_URL = "https://prod-1.storage.jamendo.com/?trackid=1&format=mp32"
 DOWNLOAD_URL = "https://prod-1.storage.jamendo.com/download/track/1/mp32/"
 SEND_LABEL = "Send to analysis"
 OPEN_UPLOAD_LABEL = "Open in the Upload tab"
 SENT_FILE = "Artist - Page one.mp3"
-TABS_KEY = "tab"
 
 
 def test_app_runs_without_errors() -> None:
     """The app script executes without raising."""
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = _app().run()
     assert not at.exception
     assert at.title[0].value == "Music Genre Classification"
     assert len(at.file_uploader) == 1
@@ -43,12 +59,32 @@ def test_app_runs_without_errors() -> None:
 
 def test_app_accepts_an_audio_file() -> None:
     """Uploading an audio file shows the file name."""
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = _app().run()
     at.file_uploader[0].set_value(("clip.wav", b"RIFF", "audio/wav"))
     at.run()
 
     assert not at.exception
     assert at.caption[0].value == "clip.wav"
+
+
+@pytest.fixture
+def _no_jamendo_login(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test without Jamendo login settings and with fresh fakes."""
+    monkeypatch.delenv("JAMENDO_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("JAMENDO_REDIRECT_URI", raising=False)
+    _FakeJamendo.queries = []
+    _FakeJamendo.calls = []
+    _FakeOAuth.exchanged = []
+    _FakeOAuth.refreshed = []
+
+
+@pytest.fixture
+def jamendo(monkeypatch: pytest.MonkeyPatch, _no_jamendo_login: None) -> None:
+    """Configure Jamendo login and replace the API clients with fakes."""
+    monkeypatch.setenv("JAMENDO_CLIENT_ID", "test-client")
+    monkeypatch.setenv("JAMENDO_CLIENT_SECRET", SECRET)
+    monkeypatch.setattr("music_genre_classification.jamendo.JamendoClient", _FakeJamendo)
+    monkeypatch.setattr("music_genre_classification.jamendo_auth.JamendoOAuth", _FakeOAuth)
 
 
 @pytest.fixture
@@ -62,7 +98,7 @@ def fake_model(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("fake_model")
 def test_analyze_classifies_an_uploaded_file() -> None:
     """Analyzing a valid upload shows the predicted genre and the segment count."""
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = _app().run()
     at.file_uploader[0].set_value(("clip.wav", _wav_bytes(seconds=7), "audio/wav"))
     at.run()
     _clickable(at.button, "Analyze").click().run()
@@ -77,7 +113,7 @@ def test_analyze_classifies_an_uploaded_file() -> None:
 @pytest.mark.usefixtures("fake_model")
 def test_heatmap_offers_time_steps_that_fit_the_track() -> None:
     """A 40 s track gets time steps up to 30 s, starting with one column per segment."""
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = _app().run()
     at.file_uploader[0].set_value(("clip.wav", _wav_bytes(seconds=40), "audio/wav"))
     at.run()
     _clickable(at.button, "Analyze").click().run()
@@ -92,7 +128,7 @@ def test_heatmap_offers_time_steps_that_fit_the_track() -> None:
 @pytest.mark.usefixtures("fake_model")
 def test_analyze_reports_undecodable_uploads() -> None:
     """Analyzing a broken upload shows an error instead of crashing."""
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = _app().run()
     at.file_uploader[0].set_value(("clip.wav", b"RIFF", "audio/wav"))
     at.run()
     _clickable(at.button, "Analyze").click().run()
@@ -104,7 +140,7 @@ def test_analyze_reports_undecodable_uploads() -> None:
 def test_analyze_warns_when_no_model_is_trained(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without trained models the app explains how to get one."""
     monkeypatch.setattr(registry, "available_models", lambda *_args: [])
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = _app().run()
     at.file_uploader[0].set_value(("clip.wav", _wav_bytes(seconds=7), "audio/wav"))
     at.run()
     _clickable(at.button, "Analyze").click().run()
@@ -117,7 +153,7 @@ def test_analyze_warns_when_no_model_is_trained(monkeypatch: pytest.MonkeyPatch)
 def test_jamendo_explains_a_missing_client_id(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a client id, the Jamendo tab explains how to set one."""
     monkeypatch.delenv("JAMENDO_CLIENT_ID", raising=False)
-    at = AppTest.from_file(str(APP_PATH))
+    at = _app()
     at.secrets["JAMENDO_CLIENT_ID"] = ""  # hides a local .streamlit/secrets.toml
     at.run()
     assert not at.exception
@@ -130,7 +166,7 @@ def test_jamendo_search_plays_and_pages(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("JAMENDO_CLIENT_ID", "test-client")
     monkeypatch.setattr("music_genre_classification.jamendo.JamendoClient", _FakeJamendo)
 
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = _app().run()
     _labeled(at.text_input, "Search").set_value("jazz")
     _clickable(at.button, "Search").click().run()
 
@@ -161,7 +197,7 @@ def _wav_bytes(*, seconds: int) -> bytes:
 def test_jamendo_track_is_analyzed_like_an_upload(monkeypatch: pytest.MonkeyPatch) -> None:
     """A track sent from Jamendo opens in the Upload tab and is compared with its tags there."""
     at = _searched_app(monkeypatch, _FakeJamendo)
-    at.session_state[TABS_KEY] = "Jamendo"
+    at.session_state[TABS_KEY] = "Jamendo tracks"
     _clickable(at.button, SEND_LABEL).click().run()
 
     assert not at.exception
@@ -216,7 +252,7 @@ def test_analysis_stays_until_other_audio_replaces_it(monkeypatch: pytest.Monkey
     at.file_uploader[0].set_value(("clip.wav", _wav_bytes(seconds=7), "audio/wav"))
     at.run()
     _clickable(at.button, "Analyze").click().run()
-    at.session_state[TABS_KEY] = "Jamendo"
+    at.session_state[TABS_KEY] = "Jamendo tracks"
     at.run()
 
     assert not at.exception
@@ -247,7 +283,7 @@ def _searched_app(monkeypatch: pytest.MonkeyPatch, client: type[_FakeJamendo]) -
     _FakeJamendo.queries = []
     monkeypatch.setenv("JAMENDO_CLIENT_ID", "test-client")
     monkeypatch.setattr("music_genre_classification.jamendo.JamendoClient", client)
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = _app().run()
     _labeled(at.text_input, "Search").set_value("jazz")
     _clickable(at.button, "Search").click().run()
     return at
@@ -262,6 +298,193 @@ def _uploader_key(at: AppTest) -> str:
     key = at.file_uploader[0].key
     assert key is not None
     return key
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_login_link_starts_oauth_in_the_same_tab() -> None:
+    """With a client secret, the sidebar links to Jamendo's authorization page in this tab."""
+    at = _app().run()
+
+    link = next(item.value for item in at.sidebar.markdown if "oauth/authorize" in item.value)
+    assert not at.exception
+    assert 'target="_self"' in link
+    assert "client_id=test-client&amp;" in link
+    assert "scope=music" in link
+    assert "state=" in link
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_oauth_redirect_logs_the_user_in() -> None:
+    """Coming back from Jamendo with a valid state exchanges the code and shows the user."""
+    at = _app()
+    at.query_params["code"] = "the-code"
+    at.query_params["state"] = new_state(SECRET, time.time())
+    at.run()
+
+    assert not at.exception
+    assert _FakeOAuth.exchanged == ["the-code"]
+    assert any(item.value == "Logged in as Listener" for item in at.sidebar.text)
+    account = at.session_state[ACCOUNT_KEY]
+    assert isinstance(account, Account)
+    assert account.token.access_token == "fresh-access"
+    assert _FakeJamendo.calls == [("current_user", "fresh-access")]
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_oauth_redirect_with_a_forged_state_is_refused() -> None:
+    """A state this app did not sign never reaches the token endpoint."""
+    at = _app()
+    at.query_params["code"] = "stolen-code"
+    at.query_params["state"] = "1.2.3"
+    at.run()
+
+    assert not at.exception
+    assert _FakeOAuth.exchanged == []
+    assert any("expired or was not issued" in item.value for item in at.sidebar.error)
+    assert ACCOUNT_KEY not in at.session_state
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_cancelled_login_is_reported() -> None:
+    """When the user declines on Jamendo, the app says so instead of logging in."""
+    at = _app()
+    at.query_params["error"] = "access_denied"
+    at.run()
+
+    assert not at.exception
+    assert any("cancelled" in item.value for item in at.sidebar.error)
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_expiring_tokens_are_refreshed() -> None:
+    """An access token about to expire is renewed before anything uses it."""
+    at = _app()
+    at.session_state[ACCOUNT_KEY] = _account(expires_at=time.time() + 10)
+    at.run()
+
+    assert not at.exception
+    assert _FakeOAuth.refreshed == ["old-refresh"]
+    assert at.session_state[ACCOUNT_KEY].token.access_token == "renewed-access"
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_log_out_forgets_the_account() -> None:
+    """Logging out removes the account and offers the login link again."""
+    at = _app()
+    at.session_state[ACCOUNT_KEY] = _account()
+    at.run()
+    _clickable(at.sidebar.button, "Log out").click().run()
+
+    assert not at.exception
+    assert ACCOUNT_KEY not in at.session_state
+    assert any("oauth/authorize" in item.value for item in at.sidebar.markdown)
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_my_jamendo_asks_for_a_login() -> None:
+    """The library tab explains that it needs a Jamendo login."""
+    at = _app()
+    at.session_state[TABS_KEY] = "My Jamendo"
+    at.run()
+
+    assert not at.exception
+    assert any("Log in with Jamendo" in item.value for item in at.info)
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_my_jamendo_recommends_tracks_and_saves_favorites() -> None:
+    """Recommendations start from the user's favorites, and a track can be favorited."""
+    at = _app()
+    at.session_state[ACCOUNT_KEY] = _account()
+    at.session_state[TABS_KEY] = "My Jamendo"
+    at.run()
+
+    assert not at.exception
+    assert ("user_tracks", "access", "favorite", "like") in _FakeJamendo.calls
+    assert ("recommend", "1") in _FakeJamendo.calls
+    assert any(item.value == "Recommended" for item in at.text)
+
+    _clickable(at.button, "Add to favorites").click().run()
+    assert not at.exception
+    assert ("mark", "access", "3", "favorite") in _FakeJamendo.calls
+    assert any("favorites" in item.value for item in at.success)
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_my_jamendo_lists_artists_albums_and_playlists() -> None:
+    """The library views show new releases, saved albums, and playlists with their tracks."""
+    at = _app()
+    at.session_state[ACCOUNT_KEY] = _account()
+    at.session_state[TABS_KEY] = "My Jamendo"
+    at.session_state["library-view"] = "Artists"
+    at.run()
+
+    assert not at.exception
+    releases = _FakeJamendo.queries[-1]
+    assert releases.artist_ids == ("7",)
+    assert releases.page.order == "releasedate_desc"
+
+    at.session_state["library-view"] = "Albums"
+    at.run()
+    assert any(item.value == "Night drive" for item in at.text)
+
+    at.session_state["library-view"] = "Playlists"
+    at.run()
+    assert any(item.value == "Road trip" for item in at.text)
+    _labeled_toggle(at, "Show tracks").set_value(True).run()
+    assert not at.exception
+    assert ("playlist_tracks", "4") in _FakeJamendo.calls
+    assert any(item.value == "Album opener" for item in at.text)
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_album_search_opens_album_tracks() -> None:
+    """Searching albums lists them, and an album's tracks can be shown and saved."""
+    at = _app()
+    at.session_state[ACCOUNT_KEY] = _account()
+    at.session_state[TABS_KEY] = "Jamendo albums"
+    at.run()
+    _labeled(at.text_input, "Album").set_value("night")
+    _clickable(at.button, "Search albums").click().run()
+
+    assert not at.exception
+    assert ("albums", "night") in _FakeJamendo.calls
+    assert any(item.value == "Night drive" for item in at.text)
+
+    _labeled_toggle(at, "Show tracks").set_value(True).run()
+    assert ("album_tracks", "368084") in _FakeJamendo.calls
+    assert any(item.value == "Album opener" for item in at.text)
+
+    _clickable(at.button, "Save to my albums").click().run()
+    assert ("save_album", "access", "368084") in _FakeJamendo.calls
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_similar_tracks_can_be_shown_for_a_result() -> None:
+    """The similar-tracks toggle lists Jamendo's neighbours of a track, fetched once."""
+    at = _app().run()
+    _labeled(at.text_input, "Search").set_value("jazz")
+    _clickable(at.button, "Search").click().run()
+    _labeled_toggle(at, "Similar tracks").set_value(True).run()
+    at.run()
+
+    assert not at.exception
+    assert _FakeJamendo.calls.count(("similar", "1")) == 1
+    assert any(item.value == "Like 1" for item in at.text)
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_search_can_be_limited_to_followed_artists() -> None:
+    """Logged-in users can restrict a track search to the artists they follow."""
+    at = _app()
+    at.session_state[ACCOUNT_KEY] = _account()
+    at.run()
+    _labeled(at.text_input, "Search").set_value("jazz")
+    next(box for box in at.checkbox if box.label == "Only artists I follow").check()
+    _clickable(at.button, "Search").click().run()
+
+    assert not at.exception
+    assert _FakeJamendo.queries[-1].artist_ids == ("7",)
 
 
 class _FakeClassifier:
@@ -291,9 +514,10 @@ class _FakeClassifier:
 
 
 class _FakeJamendo:
-    """Stand-in client that records queries and returns two pages."""
+    """Stand-in client that records requests and returns canned Jamendo data."""
 
     queries: ClassVar[list[TrackQuery]] = []
+    calls: ClassVar[list[tuple[str, ...]]] = []
 
     def __init__(self, _client_id: str) -> None:
         """Accept the client id the app passes in."""
@@ -328,6 +552,153 @@ class _FakeJamendo:
             limit=query.page.limit,
         )
 
+    def similar_tracks(self, track_id: str, page: PageRequest) -> TrackPage:
+        """Record the request and return one similar track.
+
+        Returns:
+            One page with a track named after the seed.
+        """
+        type(self).calls.append(("similar", track_id))
+        return TrackPage((_sample_track(f"Like {track_id}", "2"),), 1, 0, page.limit)
+
+    def recommend(
+        self,
+        seeds: tuple[Track, ...],
+        _page: PageRequest,
+        _exclude: frozenset[str] = frozenset(),
+    ) -> tuple[Track, ...]:
+        """Record the seeds and return one recommendation.
+
+        Returns:
+            The recommended track.
+        """
+        type(self).calls.append(("recommend", *(seed.id for seed in seeds)))
+        return (_sample_track("Recommended", "3"),)
+
+    def search_albums(self, query: AlbumQuery) -> AlbumPage:
+        """Record the query and return one album.
+
+        Returns:
+            One page with the sample album.
+        """
+        type(self).calls.append(("albums", query.name))
+        return AlbumPage((_sample_album(),), 1, query.offset, query.limit)
+
+    def album_tracks(self, album_id: str, _audio_format: str) -> tuple[Track, ...]:
+        """Record the album and return its only track.
+
+        Returns:
+            The album's track.
+        """
+        type(self).calls.append(("album_tracks", album_id))
+        return (_sample_track("Album opener", "5"),)
+
+    def playlist_tracks(self, playlist_id: str, _audio_format: str) -> tuple[Track, ...]:
+        """Record the playlist and return its only track.
+
+        Returns:
+            The playlist's track.
+        """
+        type(self).calls.append(("playlist_tracks", playlist_id))
+        return (_sample_track("Album opener", "5"),)
+
+    def user_playlists(self, user_id: str) -> tuple[Playlist, ...]:
+        """Record the user and return one playlist.
+
+        Returns:
+            The user's playlist.
+        """
+        type(self).calls.append(("user_playlists", user_id))
+        return (Playlist(id="4", name="Road trip", user_name="listener"),)
+
+    def current_user(self, access_token: str) -> JamendoUser:
+        """Record the token and return the sample user.
+
+        Returns:
+            The logged-in user.
+        """
+        type(self).calls.append(("current_user", access_token))
+        return JamendoUser(id="972174", name="listener", display_name="Listener")
+
+    def user_tracks(
+        self,
+        access_token: str,
+        relations: tuple[TrackRelation, ...],
+        _page: PageRequest,
+    ) -> tuple[Track, ...]:
+        """Record the request and return one favorite.
+
+        Returns:
+            The user's favorite track.
+        """
+        type(self).calls.append(("user_tracks", access_token, *relations))
+        return (_sample_track("Favorite song"),)
+
+    def followed_artists(self, access_token: str) -> tuple[Artist, ...]:
+        """Record the token and return one artist.
+
+        Returns:
+            The followed artist.
+        """
+        type(self).calls.append(("followed_artists", access_token))
+        return (Artist(id="7", name="Artist"),)
+
+    def saved_albums(self, access_token: str) -> tuple[Album, ...]:
+        """Record the token and return the sample album.
+
+        Returns:
+            The saved album.
+        """
+        type(self).calls.append(("saved_albums", access_token))
+        return (_sample_album(),)
+
+    def mark_track(self, access_token: str, track_id: str, mark: TrackMark) -> None:
+        """Record a favorite or like."""
+        type(self).calls.append(("mark", access_token, track_id, mark))
+
+    def follow_artist(self, access_token: str, artist_id: str) -> None:
+        """Record a follow."""
+        type(self).calls.append(("follow", access_token, artist_id))
+
+    def save_album(self, access_token: str, album_id: str) -> None:
+        """Record a saved album."""
+        type(self).calls.append(("save_album", access_token, album_id))
+
+
+class _FakeOAuth:
+    """Stand-in token endpoint that records codes and refresh tokens."""
+
+    exchanged: ClassVar[list[str]] = []
+    refreshed: ClassVar[list[str]] = []
+
+    def __init__(self, _settings: OAuthSettings) -> None:
+        """Accept the credentials the app passes in."""
+
+    def __enter__(self) -> Self:
+        """Return this fake client."""
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        """Close the fake client."""
+
+    def exchange_code(self, code: str, now: float) -> AccessToken:
+        """Record the code and return fresh tokens.
+
+        Returns:
+            Tokens valid for two hours.
+        """
+        type(self).exchanged.append(code)
+        return AccessToken("fresh-access", "fresh-refresh", now + 7200, "music")
+
+    def refresh(self, token: AccessToken, now: float) -> AccessToken:
+        """Record the refresh token and return renewed tokens.
+
+        Returns:
+            Tokens valid for two hours.
+        """
+        type(self).refreshed.append(token.refresh_token)
+        return AccessToken("renewed-access", "renewed-refresh", now + 7200, "music")
+
 
 class _UnreachableJamendo(_FakeJamendo):
     """Stand-in client whose downloads fail."""
@@ -342,9 +713,9 @@ class _UnreachableJamendo(_FakeJamendo):
         raise JamendoError(UNREACHABLE)
 
 
-def _sample_track(name: str) -> Track:
+def _sample_track(name: str, track_id: str = "1") -> Track:
     return Track(
-        id="1",
+        id=track_id,
         name=name,
         artist_name="Artist",
         album_name="Album",
@@ -355,7 +726,31 @@ def _sample_track(name: str) -> Track:
         image_url="https://usercontent.jamendo.com?type=album&id=1",
         license_url="https://creativecommons.org/licenses/by/4.0/",
         genres=("jazz",),
+        artist_id="7",
     )
+
+
+def _sample_album() -> Album:
+    return Album(
+        id="368084",
+        name="Night drive",
+        artist_name="Artist",
+        artist_id="7",
+        release_date="2021-05-01",
+        image_url="https://usercontent.jamendo.com?type=album&id=368084",
+    )
+
+
+def _account(expires_at: float | None = None) -> Account:
+    expiry = time.time() + 3600 if expires_at is None else expires_at
+    return Account(
+        user=JamendoUser(id="972174", name="listener", display_name="Listener"),
+        token=AccessToken("access", "old-refresh", expiry, "music"),
+    )
+
+
+def _app() -> AppTest:
+    return AppTest.from_file(str(APP_PATH), default_timeout=APP_TIMEOUT_SECONDS)
 
 
 class _Field(Protocol):
@@ -389,3 +784,17 @@ def _labeled(items: Iterable[_Field], label: str) -> _Field:
 
 def _clickable(items: Iterable[_Clickable], label: str) -> _Clickable:
     return next(item for item in items if item.label == label)
+
+
+class _Toggle(Protocol):
+    """Toggles the tests switch on."""
+
+    label: str
+
+    def set_value(self, value: bool) -> _Runnable:  # ruff: ignore[boolean-type-hint-positional-argument]
+        """Set the toggle state."""
+
+
+def _labeled_toggle(at: AppTest, label: str) -> _Toggle:
+    toggles: Iterable[_Toggle] = at.toggle
+    return next(item for item in toggles if item.label == label)
