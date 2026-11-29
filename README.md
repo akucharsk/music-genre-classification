@@ -50,6 +50,12 @@ JAMENDO_CLIENT_ID=your_client_id uv run music-genre-classification
 JAMENDO_CLIENT_ID = "your_client_id"
 ```
 
+**Send to analysis** on a track fetches its stream in the chosen audio format and loads it into the
+Upload tab in place of any uploaded file, where it is played and analyzed exactly like an upload.
+This works even when the artist disallows downloads. The button then turns into **Open in the
+Upload tab**, which switches there. Uploading a new file replaces the sent track. An analysis stays
+on the page, also across tab switches, until other audio takes its place.
+
 ## Preprocessing
 
 Download GTZAN from Kaggle and unpack the `genres_original` folder to `data/genres_original`, then run:
@@ -81,7 +87,7 @@ All classifiers implement `GenreClassifier` (`fit`, `predict_proba`, `save`, `lo
 ## Models
 
 The app lists the trained models found in `models/` (SVM `svm.joblib`, CNN `cnn.pt`, Transformer
-`transformer.pt`) in the sidebar. After uploading a file or choosing a Jamendo track, **Analyze**
+`transformer.pt`) in the sidebar. After uploading a file or sending a Jamendo track, **Analyze**
 cuts the first five minutes into 3 s segments, classifies each one and shows the predicted genre,
 the share of segments won by every genre, the probabilities over time, a genre-by-time heatmap and
 the MFCC features. For Jamendo tracks the prediction is compared with the track's genre tags.

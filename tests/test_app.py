@@ -6,14 +6,20 @@ from __future__ import annotations
 import io
 import wave
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Protocol, Self
+from typing import TYPE_CHECKING, ClassVar, Protocol, Self, override
 
 import numpy as np
 import pytest
 from streamlit.testing.v1 import AppTest
 
 from music_genre_classification.classifiers import registry
-from music_genre_classification.jamendo import Track, TrackPage, TrackQuery
+from music_genre_classification.jamendo import (
+    UNREACHABLE,
+    JamendoError,
+    Track,
+    TrackPage,
+    TrackQuery,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -21,6 +27,10 @@ if TYPE_CHECKING:
 APP_PATH = Path(__file__).parents[1] / "src" / "music_genre_classification" / "app.py"
 AUDIO_URL = "https://prod-1.storage.jamendo.com/?trackid=1&format=mp32"
 DOWNLOAD_URL = "https://prod-1.storage.jamendo.com/download/track/1/mp32/"
+SEND_LABEL = "Send to analysis"
+OPEN_UPLOAD_LABEL = "Open in the Upload tab"
+SENT_FILE = "Artist - Page one.mp3"
+TABS_KEY = "tab"
 
 
 def test_app_runs_without_errors() -> None:
@@ -107,7 +117,9 @@ def test_analyze_warns_when_no_model_is_trained(monkeypatch: pytest.MonkeyPatch)
 def test_jamendo_explains_a_missing_client_id(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a client id, the Jamendo tab explains how to set one."""
     monkeypatch.delenv("JAMENDO_CLIENT_ID", raising=False)
-    at = AppTest.from_file(str(APP_PATH)).run()
+    at = AppTest.from_file(str(APP_PATH))
+    at.secrets["JAMENDO_CLIENT_ID"] = ""  # hides a local .streamlit/secrets.toml
+    at.run()
     assert not at.exception
     assert any("JAMENDO_CLIENT_ID" in item.value for item in at.info)
 
@@ -146,21 +158,110 @@ def _wav_bytes(*, seconds: int) -> bytes:
 
 
 @pytest.mark.usefixtures("fake_model")
-def test_jamendo_track_can_be_analyzed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Analyzing a Jamendo track shows the prediction next to the track's genre tags."""
-    _FakeJamendo.queries = []
-    monkeypatch.setenv("JAMENDO_CLIENT_ID", "test-client")
-    monkeypatch.setattr("music_genre_classification.jamendo.JamendoClient", _FakeJamendo)
+def test_jamendo_track_is_analyzed_like_an_upload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A track sent from Jamendo opens in the Upload tab and is compared with its tags there."""
+    at = _searched_app(monkeypatch, _FakeJamendo)
+    at.session_state[TABS_KEY] = "Jamendo"
+    _clickable(at.button, SEND_LABEL).click().run()
 
-    at = AppTest.from_file(str(APP_PATH)).run()
-    _labeled(at.text_input, "Search").set_value("jazz")
-    _clickable(at.button, "Search").click().run()
+    assert not at.exception
+    assert not at.error
+    assert any(item.value == SENT_FILE for item in at.caption)
+    assert not any(item.label == SEND_LABEL for item in at.button)
+
+    _clickable(at.button, OPEN_UPLOAD_LABEL).click().run()
+
+    assert not at.exception
+    assert at.session_state[TABS_KEY] == "Upload"
+
     _clickable(at.button, "Analyze").click().run()
 
     assert not at.exception
     assert not at.error
     assert at.metric[0].value == "Jazz"
+    assert any("2 segments" in item.value for item in at.caption)
     assert any("Jamendo tags: jazz" in item.value for item in at.success)
+
+
+def test_sent_track_and_upload_replace_each_other(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sending a track clears the uploaded file, and a new upload replaces the sent track."""
+    at = _searched_app(monkeypatch, _FakeJamendo)
+    at.file_uploader[0].set_value(("clip.wav", _wav_bytes(seconds=7), "audio/wav"))
+    at.run()
+    assert at.session_state[_uploader_key(at)] is not None
+
+    _clickable(at.button, SEND_LABEL).click().run()
+
+    captions = [item.value for item in at.caption]
+    assert not at.exception
+    assert at.session_state[_uploader_key(at)] is None
+    assert SENT_FILE in captions
+    assert "clip.wav" not in captions
+
+    at.file_uploader[0].set_value(("other.wav", _wav_bytes(seconds=7), "audio/wav"))
+    at.run()
+
+    captions = [item.value for item in at.caption]
+    assert not at.exception
+    assert "other.wav" in captions
+    assert SENT_FILE not in captions
+    assert any(item.label == SEND_LABEL for item in at.button)
+    assert not any(item.label == OPEN_UPLOAD_LABEL for item in at.button)
+
+
+@pytest.mark.usefixtures("fake_model")
+def test_analysis_stays_until_other_audio_replaces_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reruns such as switching tabs keep the analysis; sending a track clears it."""
+    at = _searched_app(monkeypatch, _FakeJamendo)
+    at.file_uploader[0].set_value(("clip.wav", _wav_bytes(seconds=7), "audio/wav"))
+    at.run()
+    _clickable(at.button, "Analyze").click().run()
+    at.session_state[TABS_KEY] = "Jamendo"
+    at.run()
+
+    assert not at.exception
+    assert at.metric[0].value == "Jazz"
+
+    _clickable(at.button, SEND_LABEL).click().run()
+
+    assert not at.exception
+    assert not at.metric
+
+
+def test_send_reports_an_unreachable_jamendo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed fetch shows the error on the track and leaves the Upload tab empty."""
+    at = _searched_app(monkeypatch, _UnreachableJamendo)
+    _clickable(at.button, SEND_LABEL).click().run()
+
+    assert not at.exception
+    assert at.error[0].value == "Could not reach Jamendo."
+    assert not any(item.label == "Analyze" for item in at.button)
+
+
+def _searched_app(monkeypatch: pytest.MonkeyPatch, client: type[_FakeJamendo]) -> AppTest:
+    """Start the app with a fake Jamendo client and search for jazz.
+
+    Returns:
+        The app showing one page of results.
+    """
+    _FakeJamendo.queries = []
+    monkeypatch.setenv("JAMENDO_CLIENT_ID", "test-client")
+    monkeypatch.setattr("music_genre_classification.jamendo.JamendoClient", client)
+    at = AppTest.from_file(str(APP_PATH)).run()
+    _labeled(at.text_input, "Search").set_value("jazz")
+    _clickable(at.button, "Search").click().run()
+    return at
+
+
+def _uploader_key(at: AppTest) -> str:
+    """Return the key of the file picker, whose session state value is the picked file.
+
+    Returns:
+        The widget key.
+    """
+    key = at.file_uploader[0].key
+    assert key is not None
+    return key
 
 
 class _FakeClassifier:
@@ -226,6 +327,19 @@ class _FakeJamendo:
             offset=query.page.offset,
             limit=query.page.limit,
         )
+
+
+class _UnreachableJamendo(_FakeJamendo):
+    """Stand-in client whose downloads fail."""
+
+    @override
+    def download(self, _url: str) -> bytes:
+        """Fail like a network error.
+
+        Raises:
+            JamendoError: Always.
+        """
+        raise JamendoError(UNREACHABLE)
 
 
 def _sample_track(name: str) -> Track:
