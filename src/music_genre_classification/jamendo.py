@@ -256,6 +256,39 @@ class TrackPage:
     limit: int
 
 
+@dataclass(frozen=True, slots=True)
+class TrackAudio:
+    """The audio of a Jamendo track, fetched so it can be played and analyzed locally.
+
+    Attributes:
+        track: Track the audio belongs to.
+        audio_format: Jamendo audio format code of the data.
+        data: Raw bytes of the audio file.
+    """
+
+    track: Track
+    audio_format: str
+    data: bytes
+
+    @property
+    def file_name(self) -> str:
+        """Safe file name made of the artist and title.
+
+        Returns:
+            The file name with the format's extension.
+        """
+        return download_filename(self.track, self.audio_format)
+
+    @property
+    def mime(self) -> str:
+        """MIME type of the audio data.
+
+        Returns:
+            The MIME type of the audio format.
+        """
+        return audio_mime(self.audio_format)
+
+
 class JamendoClient:
     """HTTP client for the Jamendo tracks API."""
 
@@ -384,6 +417,24 @@ def download_audio(client_id: str, url: str) -> bytes:
     """
     with JamendoClient(client_id) as client:
         return client.download(url)
+
+
+def download_track(client_id: str, track: Track, audio_format: str) -> TrackAudio:
+    """Fetch the streamable audio of a track.
+
+    The stream is used rather than the download file because every track has one, even when
+    the artist disallows downloads.
+
+    Args:
+        client_id: Jamendo client id.
+        track: Track to fetch.
+        audio_format: Jamendo audio format code the track's stream URL was requested in.
+
+    Returns:
+        The track together with its audio.
+    """
+    _audio_details(audio_format)
+    return TrackAudio(track, audio_format, download_audio(client_id, track.audio_url))
 
 
 def download_filename(track: Track, audio_format: str) -> str:

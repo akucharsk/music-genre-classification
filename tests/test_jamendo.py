@@ -18,12 +18,14 @@ from music_genre_classification.jamendo import (
     Speed,
     TextFilters,
     Track,
+    TrackAudio,
     TrackPage,
     TrackQuery,
     audio_mime,
     configured_client_id,
     download_audio,
     download_filename,
+    download_track,
     is_jamendo_media_url,
 )
 
@@ -304,6 +306,38 @@ def test_download_audio_uses_the_client(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr("music_genre_classification.jamendo.JamendoClient", _Client)
     assert download_audio("client-id", DOWNLOAD_URL) == b"audio"
     assert seen == {"client_id": "client-id", "url": DOWNLOAD_URL}
+
+
+def test_download_track_fetches_the_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A track's stream is fetched, even when downloads are disallowed, and named for playback."""
+    fetched: list[tuple[str, str]] = []
+
+    def fake_download(client_id: str, url: str) -> bytes:
+        fetched.append((client_id, url))
+        return b"audio"
+
+    monkeypatch.setattr("music_genre_classification.jamendo.download_audio", fake_download)
+    track = _track(artist_name="AC/DC", name="Thunderstruck", download_allowed=False)
+
+    audio = download_track("client-id", track, "ogg")
+
+    assert fetched == [("client-id", AUDIO_URL)]
+    assert audio == TrackAudio(track, "ogg", b"audio")
+    assert audio.file_name == "AC_DC - Thunderstruck.ogg"
+    assert audio.mime == "audio/ogg"
+
+
+def test_download_track_rejects_unknown_formats_before_fetching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unsupported format fails without contacting Jamendo."""
+
+    def fail_download(_client_id: str, _url: str) -> bytes:
+        pytest.fail("The track should not be fetched.")
+
+    monkeypatch.setattr("music_genre_classification.jamendo.download_audio", fail_download)
+    with pytest.raises(JamendoError, match="audio format"):
+        download_track("client-id", _track(), "wav")
 
 
 def _search(query: TrackQuery, handler: Handler) -> TrackPage:

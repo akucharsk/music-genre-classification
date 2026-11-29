@@ -33,6 +33,7 @@ from music_genre_classification.jamendo import (
     TagMode,
     TextFilters,
     Track,
+    TrackAudio,
     TrackPage,
     TrackQuery,
     VocalInstrumental,
@@ -40,6 +41,7 @@ from music_genre_classification.jamendo import (
     configured_client_id,
     download_audio,
     download_filename,
+    download_track,
     is_jamendo_media_url,
 )
 from music_genre_classification.prediction import predict_track
@@ -71,8 +73,24 @@ CLIENT_ID_HELP = (
     "Create one at [devportal.jamendo.com](https://devportal.jamendo.com/)."
 )
 JAMENDO_INTRO = (
-    "Search Jamendo tracks, play them in the browser, and download them when the artist allows it."
+    "Search Jamendo tracks, play them in the browser, download them when the artist allows it, "
+    "or send them to the Upload tab to classify their genre."
 )
+UPLOAD_INTRO = (
+    "Upload an audio file to classify its genre, or send a track here from the Jamendo tab."
+)
+UPLOAD_KEY = "upload"
+UPLOAD_GENERATION_KEY = "upload_generation"
+SENT_TRACK_KEY = "sent_track"
+SEND_LABEL = "Send to analysis"
+SEND_HELP = "Load this track into the Upload tab and analyze it there like an uploaded file."
+OPEN_UPLOAD_LABEL = "Open in the Upload tab"
+OPEN_UPLOAD_HELP = "This track is loaded in the Upload tab. Go there to analyze it."
+UPLOAD_TAB = "Upload"
+JAMENDO_TAB = "Jamendo"
+TABS_KEY = "tab"
+ANALYZED_KEY = "analyzed"
+FEATURE_CACHE_SIZE = 8
 GENRES = (
     "ambient",
     "blues",
@@ -136,18 +154,67 @@ FORMAT_OPTIONS: dict[str, AudioFormat] = {
 
 
 def _render_upload() -> None:
-    """Show the local audio file picker and its analysis button."""
-    st.write("Upload an audio file to classify its genre.")
+    """Show the local audio file picker, then the uploaded file or the track sent from Jamendo."""
+    st.write(UPLOAD_INTRO)
     audio_file = st.file_uploader(
         "Audio file",
         type=AUDIO_EXTENSIONS,
         help="Accepted formats: WAV, MP3, OGG, FLAC, M4A, and AAC.",
+        key=_uploader_key(),
+        on_change=_take_new_upload,
     )
-    if audio_file is not None:
-        st.audio(audio_file, format=audio_file.type)
-        st.caption(audio_file.name)
-        if st.button(ANALYZE_LABEL, key="analyze-upload"):
-            _render_analysis(audio_file.getvalue(), "upload")
+    sent = _sent_track()
+    if sent is not None:
+        _render_loaded_audio(sent.data, sent.mime, sent.file_name, sent.track.genres)
+    elif audio_file is not None:
+        _render_loaded_audio(audio_file.getvalue(), audio_file.type, audio_file.name)
+
+
+def _render_loaded_audio(audio: bytes, mime: str, name: str, tags: tuple[str, ...] = ()) -> None:
+    """Show a player for the audio waiting to be analyzed, its analysis button, and the analysis.
+
+    The analysis stays on the page until other audio takes this one's place, because switching
+    tabs reruns the app.
+
+    Args:
+        audio: Raw bytes of an audio file.
+        mime: MIME type of the audio.
+        name: File name shown under the player.
+        tags: Genre tags the audio's source gives for it, shown next to the prediction.
+    """
+    st.audio(audio, format=mime)
+    st.caption(name)
+    if st.button(ANALYZE_LABEL, key="analyze-upload"):
+        st.session_state[ANALYZED_KEY] = True
+    if st.session_state.get(ANALYZED_KEY):
+        _render_analysis(audio, "upload", tags)
+
+
+def _uploader_key() -> str:
+    """Return the file picker's key, which changes whenever a Jamendo track replaces the upload.
+
+    Streamlit cannot clear a file picker in place, so a new key gives an empty one.
+
+    Returns:
+        The widget key of the file picker.
+    """
+    return f"{UPLOAD_KEY}-{st.session_state.get(UPLOAD_GENERATION_KEY, 0)}"
+
+
+def _sent_track() -> TrackAudio | None:
+    """Return the Jamendo track loaded into the Upload tab.
+
+    Returns:
+        The track and its audio, or None when the Upload tab holds an uploaded file or nothing.
+    """
+    sent = st.session_state.get(SENT_TRACK_KEY)
+    return sent if isinstance(sent, TrackAudio) else None
+
+
+def _take_new_upload() -> None:
+    """Let a newly picked file replace the Jamendo track and the analysis in the Upload tab."""
+    st.session_state.pop(SENT_TRACK_KEY, None)
+    st.session_state.pop(ANALYZED_KEY, None)
 
 
 def _model_picker() -> None:
@@ -172,6 +239,19 @@ def _load_classifier(name: str) -> GenreClassifier:
     return CLASSIFIERS[name].load(model_path(name))
 
 
+@st.cache_data(max_entries=FEATURE_CACHE_SIZE, show_spinner=False)
+def _segments(audio: bytes) -> list[list[list[float]]]:
+    """Extract MFCC segments once per recording, so reruns do not decode it again.
+
+    Args:
+        audio: Raw bytes of an audio file.
+
+    Returns:
+        One MFCC matrix (frames by coefficients) per segment of the first minutes.
+    """
+    return extract_audio_mfcc(audio, MFCC_CONFIG, max_seconds=MAX_ANALYSIS_SECONDS)
+
+
 def _render_analysis(audio: bytes, key: str, tags: tuple[str, ...] = ()) -> None:
     """Classify the audio with the selected model and show the results.
 
@@ -186,7 +266,7 @@ def _render_analysis(audio: bytes, key: str, tags: tuple[str, ...] = ()) -> None
         return
     with st.spinner("Analyzing..."):
         try:
-            segments = extract_audio_mfcc(audio, MFCC_CONFIG, max_seconds=MAX_ANALYSIS_SECONDS)
+            segments = _segments(audio)
         except AudioError:
             st.error(DECODE_ERROR)
             return
@@ -497,7 +577,7 @@ def _render_track_details(client_id: str, track: Track, audio_format: str, key: 
     st.caption(_summary(track))
     _render_player(track, audio_format)
     _render_download(client_id, track, audio_format, key)
-    _render_track_analysis(client_id, track, key)
+    _render_send(client_id, track, audio_format, key)
     if track.license_url:
         st.caption(f"License: {track.license_url}")
 
@@ -544,23 +624,54 @@ def _render_player(track: Track, audio_format: str) -> None:
         st.audio(track.audio_url, format=audio_mime(audio_format))
 
 
-def _render_track_analysis(client_id: str, track: Track, key: str) -> None:
-    """Offer feature extraction for the streamable version of a track.
+def _render_send(client_id: str, track: Track, audio_format: str, key: str) -> None:
+    """Offer to load a track into the Upload tab, or to open that tab once the track is there.
 
     Args:
         client_id: Jamendo client id.
-        track: Track to analyze.
-        key: Unique suffix for the widget key of this track.
+        track: Track to send.
+        audio_format: Jamendo audio format code of the track's stream.
+        key: Unique suffix for the widget keys of this track.
     """
     if not is_jamendo_media_url(track.audio_url):
         return
-    if st.button(ANALYZE_LABEL, key=f"analyze-{key}"):
-        try:
-            audio = download_audio(client_id, track.audio_url)
-        except JamendoError as error:
-            st.error(str(error))
-            return
-        _render_analysis(audio, f"track-{key}", track.genres)
+    sent = _sent_track()
+    if sent is not None and sent.track.id == track.id and sent.audio_format == audio_format:
+        st.button(
+            OPEN_UPLOAD_LABEL,
+            key=f"open-upload-{key}",
+            type="primary",
+            help=OPEN_UPLOAD_HELP,
+            on_click=_open_upload_tab,
+        )
+        return
+    if st.button(SEND_LABEL, key=f"send-{key}", help=SEND_HELP):
+        _send_to_upload(client_id, track, audio_format)
+
+
+def _open_upload_tab() -> None:
+    """Switch to the Upload tab; as a button callback it runs before the tabs are drawn."""
+    st.session_state[TABS_KEY] = UPLOAD_TAB
+
+
+def _send_to_upload(client_id: str, track: Track, audio_format: str) -> None:
+    """Fetch a track and put it in the Upload tab in place of any uploaded file.
+
+    Args:
+        client_id: Jamendo client id.
+        track: Track to fetch.
+        audio_format: Jamendo audio format code of the track's stream.
+    """
+    try:
+        with st.spinner("Fetching from Jamendo"):
+            sent = download_track(client_id, track, audio_format)
+    except JamendoError as error:
+        st.error(str(error))
+        return
+    st.session_state[SENT_TRACK_KEY] = sent
+    st.session_state[UPLOAD_GENERATION_KEY] = st.session_state.get(UPLOAD_GENERATION_KEY, 0) + 1
+    st.session_state.pop(ANALYZED_KEY, None)
+    st.rerun()
 
 
 def _render_download(client_id: str, track: Track, audio_format: str, key: str) -> None:
@@ -599,7 +710,9 @@ st.set_page_config(page_title="Music Genre Classification")
 st.title("Music Genre Classification")
 
 _model_picker()
-upload_tab, jamendo_tab = st.tabs(["Upload", "Jamendo"])
+# Tracking the open tab lets a Jamendo track open the Upload tab; switching tabs then reruns the
+# app, so both tabs are always drawn to keep their inputs.
+upload_tab, jamendo_tab = st.tabs((UPLOAD_TAB, JAMENDO_TAB), key=TABS_KEY, on_change="rerun")
 with upload_tab:
     _render_upload()
 with jamendo_tab:
