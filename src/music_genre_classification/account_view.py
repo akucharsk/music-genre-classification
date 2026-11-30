@@ -22,7 +22,12 @@ from music_genre_classification.jamendo import (
     configured_value,
     is_jamendo_media_url,
 )
-from music_genre_classification.jamendo_auth import Account, OAuthSettings
+from music_genre_classification.jamendo_auth import (
+    LOGIN_LIFETIME_SECONDS,
+    Account,
+    LoginStore,
+    OAuthSettings,
+)
 from music_genre_classification.track_view import (
     LIBRARY_PREFIX,
     JamendoContext,
@@ -42,6 +47,9 @@ if TYPE_CHECKING:
 LOGIN_CREDENTIAL_SETTING = "JAMENDO_CLIENT_SECRET"
 REDIRECT_URI_SETTING = "JAMENDO_REDIRECT_URI"
 ACCOUNT_KEY = "jamendo_account"
+LOGIN_ID_KEY = "jamendo_login_id"
+LOGGED_OUT_KEY = "jamendo_logged_out"
+LOGIN_COOKIE = "jamendo_login"
 VIEW_KEY = "library-view"
 OAUTH_PARAMS = ("code", "state", "error", "error_description")
 LIBRARY_LIMIT = 50
@@ -121,6 +129,7 @@ def account_sidebar(client_id: str) -> Account | None:
     _complete_login(settings)
     account = _active_account(settings)
     if account is None:
+        _drop_login_cookie()
         _login_link(settings)
         return None
     if _account_box(account):
@@ -218,7 +227,7 @@ def _complete_login(settings: OAuthSettings) -> None:
         st.sidebar.error(str(error))
         return
     forget(LIBRARY_PREFIX)
-    st.session_state[ACCOUNT_KEY] = account
+    _start_login(account)
 
 
 def _log_in(settings: OAuthSettings, code: str) -> Account:
@@ -247,21 +256,127 @@ def _active_account(settings: OAuthSettings) -> Account | None:
     Returns:
         The logged-in user, or None when nobody is logged in or the session ended.
     """
-    account = st.session_state.get(ACCOUNT_KEY)
-    if not isinstance(account, Account):
-        return None
-    if not account.token.needs_refresh(time.time()):
+    account = _current_account()
+    if account is None or not account.token.needs_refresh(time.time()):
         return account
     try:
         with jamendo_auth.JamendoOAuth(settings) as oauth:
             token = oauth.refresh(account.token, time.time())
     except JamendoError:
-        _log_out()
-        st.sidebar.warning(SESSION_EXPIRED)
-        return None
+        return _refreshed_elsewhere()
     refreshed = replace(account, token=token)
     st.session_state[ACCOUNT_KEY] = refreshed
+    login_id = st.session_state.get(LOGIN_ID_KEY)
+    if isinstance(login_id, str):
+        _login_store().update(login_id, refreshed)
     return refreshed
+
+
+def _refreshed_elsewhere() -> Account | None:
+    """Recover from a failed token refresh, or log out.
+
+    Every browser tab of one login shares its tokens, and Jamendo replaces the refresh token
+    on each refresh, so another tab may have refreshed first.
+
+    Returns:
+        The account with the tokens another tab obtained, or None after logging out.
+    """
+    login_id = st.session_state.get(LOGIN_ID_KEY)
+    latest = None if not isinstance(login_id, str) else _login_store().load(login_id, time.time())
+    if latest is not None and not latest.token.needs_refresh(time.time()):
+        st.session_state[ACCOUNT_KEY] = latest
+        return latest
+    _log_out()
+    st.sidebar.warning(SESSION_EXPIRED)
+    return None
+
+
+def _current_account() -> Account | None:
+    """Return this session's account, as last saved in the login store.
+
+    A new session, e.g. after the page was reloaded, picks up the login that the browser's
+    cookie points to. A login that ended elsewhere, e.g. by logging out in another tab, ends
+    this session's login too.
+
+    Returns:
+        The logged-in user, or None when nobody is logged in.
+    """
+    session_id = st.session_state.get(LOGIN_ID_KEY)
+    login_id = session_id if isinstance(session_id, str) else _browser_login_id()
+    if login_id is None:
+        account = st.session_state.get(ACCOUNT_KEY)
+        return account if isinstance(account, Account) else None
+    stored = _login_store().load(login_id, time.time())
+    if stored is None:
+        if session_id is not None:
+            _log_out()
+        return None
+    st.session_state[LOGIN_ID_KEY] = login_id
+    st.session_state[ACCOUNT_KEY] = stored
+    return stored
+
+
+def _start_login(account: Account) -> None:
+    """Keep a new login on the server and give the browser a cookie that leads back to it.
+
+    Args:
+        account: The user who just logged in.
+    """
+    store = _login_store()
+    previous = st.session_state.get(LOGIN_ID_KEY)
+    if isinstance(previous, str):
+        store.remove(previous)
+    login_id = store.save(account, time.time())
+    st.session_state[LOGIN_ID_KEY] = login_id
+    st.session_state[ACCOUNT_KEY] = account
+    st.session_state.pop(LOGGED_OUT_KEY, None)
+    _set_login_cookie(login_id, LOGIN_LIFETIME_SECONDS)
+
+
+@st.cache_resource
+def _login_store() -> LoginStore:
+    """Return the logins shared by every session of this server.
+
+    Returns:
+        The login store.
+    """
+    return LoginStore()
+
+
+def _browser_login_id() -> str | None:
+    """Return the login id the browser sent in its cookie when the page was loaded.
+
+    Returns:
+        The login id, or None when the browser sent none or a malformed one.
+    """
+    value = st.context.cookies.get(LOGIN_COOKIE)
+    return value if value is not None and jamendo_auth.is_login_id(value) else None
+
+
+def _drop_login_cookie() -> None:
+    """Delete the browser's login cookie when it points to a login that has ended."""
+    if _browser_login_id() is not None or st.session_state.get(LOGGED_OUT_KEY):
+        _set_login_cookie("", 0)
+
+
+def _set_login_cookie(login_id: str, max_age: int) -> None:
+    """Make the browser keep a login id, or forget it with an empty id and a max age of zero.
+
+    Streamlit cannot set cookies from Python, so a script in the page sets it. The id is
+    random and made of URL-safe characters only, so it is safe to put in the script.
+
+    Args:
+        login_id: Login id from the login store, or an empty string to delete the cookie.
+        max_age: Seconds the browser should keep the cookie.
+    """
+    if login_id and not jamendo_auth.is_login_id(login_id):
+        return
+    cookie = f"{LOGIN_COOKIE}={login_id}; Path=/; Max-Age={max_age}; SameSite=Lax"
+    st.sidebar.html(
+        f'<script>document.cookie = "{cookie}" + '
+        '(location.protocol === "https:" ? "; Secure" : "");</script>',
+        unsafe_allow_javascript=True,
+    )
 
 
 def _login_link(settings: OAuthSettings) -> None:
@@ -295,7 +410,11 @@ def _account_box(account: Account) -> bool:
 
 
 def _log_out() -> None:
-    """Forget the logged-in user and everything loaded for them."""
+    """End the login on the server and forget the user and everything loaded for them."""
+    login_id = st.session_state.pop(LOGIN_ID_KEY, None)
+    if isinstance(login_id, str):
+        _login_store().remove(login_id)
+    st.session_state[LOGGED_OUT_KEY] = True
     st.session_state.pop(ACCOUNT_KEY, None)
     forget(LIBRARY_PREFIX)
 

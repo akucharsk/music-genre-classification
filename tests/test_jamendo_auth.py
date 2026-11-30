@@ -9,13 +9,17 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from music_genre_classification.jamendo import JamendoError
+from music_genre_classification.jamendo import JamendoError, JamendoUser
 from music_genre_classification.jamendo_auth import (
+    LOGIN_LIFETIME_SECONDS,
     STATE_MAX_AGE_SECONDS,
     AccessToken,
+    Account,
     JamendoOAuth,
+    LoginStore,
     OAuthSettings,
     authorize_url,
+    is_login_id,
     new_state,
     state_is_valid,
 )
@@ -165,6 +169,46 @@ def test_tokens_are_refreshed_a_minute_before_they_expire() -> None:
 def test_owned_client_can_close() -> None:
     """A client that opens its own HTTP connection can close it."""
     JamendoOAuth(SETTINGS).close()
+
+
+def test_login_store_returns_accounts_until_they_expire() -> None:
+    """A saved login is found by its id until its lifetime ends, and only by that id."""
+    store = LoginStore()
+    account = _account("first")
+    login_id = store.save(account, NOW)
+
+    assert is_login_id(login_id)
+    assert store.load(login_id, NOW + 1) == account
+    assert store.load(login_id + "x", NOW + 1) is None
+    assert store.load("not a login id!", NOW + 1) is None
+    assert store.load(login_id, NOW + LOGIN_LIFETIME_SECONDS) is None
+    assert store.load(login_id, NOW + 1) is None
+
+
+def test_login_store_updates_and_removes_logins() -> None:
+    """Refreshed tokens replace the stored ones; removed or expired logins stop working."""
+    store = LoginStore()
+    kept = store.save(_account("old"), NOW)
+    stale = store.save(_account("stale"), NOW - LOGIN_LIFETIME_SECONDS)
+
+    store.update(kept, _account("new"))
+    store.update("unknown", _account("ignored"))
+    later = store.save(_account("later"), NOW)
+
+    assert store.load(stale, NOW) is None
+    loaded = store.load(kept, NOW)
+    assert loaded is not None
+    assert loaded.token.access_token == "new"
+    store.remove(kept)
+    assert store.load(kept, NOW) is None
+    assert store.load(later, NOW) is not None
+
+
+def _account(access_token: str) -> Account:
+    return Account(
+        user=JamendoUser(id="1", name="listener"),
+        token=AccessToken(access_token, "refresh", NOW + 3600),
+    )
 
 
 def _with_oauth[T](
