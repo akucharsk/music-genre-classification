@@ -40,24 +40,24 @@ from music_genre_classification.track_view import (
 if TYPE_CHECKING:
     from music_genre_classification.jamendo_auth import Account
 
-PAGE_SIZES = (10, 20, 50)
-QUERY_KEY = "jamendo_query"
-ALBUM_QUERY_KEY = "jamendo_album_query"
-SEARCH_FORM_KEY = "jamendo-search"
-ALBUM_FORM_KEY = "jamendo-albums"
-TRACKS_INTRO = (
+_PAGE_SIZES = (10, 20, 50)
+_QUERY_KEY = "jamendo_query"
+_ALBUM_QUERY_KEY = "jamendo_album_query"
+_SEARCH_FORM_KEY = "jamendo-search"
+_ALBUM_FORM_KEY = "jamendo-albums"
+_TRACKS_INTRO = (
     "Search Jamendo tracks, play them in the browser, download them when the artist allows it, "
     "or send them to the Upload tab to classify their genre."
 )
-ALBUMS_INTRO = (
+_ALBUMS_INTRO = (
     "Browse Jamendo albums and open one to play, download, or send its tracks to analysis."
 )
-FOLLOWS_NOBODY = "You don't follow any artists on Jamendo yet."
-FROM_ALBUMS = (
+_FOLLOWS_NOBODY = "You don't follow any artists on Jamendo yet."
+_FROM_ALBUMS = (
     "Jamendo's track search is not returning results right now, so these tracks come from "
     "albums matching your search, one track per album. The count below is of albums."
 )
-GENRES = (
+_GENRES = (
     "ambient",
     "blues",
     "classical",
@@ -79,30 +79,30 @@ GENRES = (
     "soundtrack",
     "world",
 )
-TAG_MODES: dict[str, TagMode] = {"Match all": "all", "Match any": "any"}
-VOCAL_OPTIONS: dict[str, VocalInstrumental | None] = {
+_TAG_MODES: dict[str, TagMode] = {"Match all": "all", "Match any": "any"}
+_VOCAL_OPTIONS: dict[str, VocalInstrumental | None] = {
     "Any vocals": None,
     "Vocal": "vocal",
     "Instrumental": "instrumental",
 }
-ACOUSTIC_OPTIONS: dict[str, AcousticElectric | None] = {
+_ACOUSTIC_OPTIONS: dict[str, AcousticElectric | None] = {
     "Any acoustics": None,
     "Acoustic": "acoustic",
     "Electric": "electric",
 }
-GENDER_OPTIONS: dict[str, Gender | None] = {
+_GENDER_OPTIONS: dict[str, Gender | None] = {
     "Any singer": None,
     "Female": "female",
     "Male": "male",
 }
-SPEED_OPTIONS: dict[str, Speed] = {
+_SPEED_OPTIONS: dict[str, Speed] = {
     "Very slow": "verylow",
     "Slow": "low",
     "Medium": "medium",
     "Fast": "high",
     "Very fast": "veryhigh",
 }
-ORDER_OPTIONS: dict[str, str] = {
+_ORDER_OPTIONS: dict[str, str] = {
     "Relevance": "relevance",
     "Popularity": "popularity_total",
     "Listens": "listens_total",
@@ -111,7 +111,7 @@ ORDER_OPTIONS: dict[str, str] = {
     "Longest": "duration_desc",
     "Track name": "name",
 }
-ALBUM_ORDER_OPTIONS: dict[str, str] = {
+_ALBUM_ORDER_OPTIONS: dict[str, str] = {
     "Popularity": "popularity_total",
     "Popular this month": "popularity_month",
     "Popular this week": "popularity_week",
@@ -119,7 +119,7 @@ ALBUM_ORDER_OPTIONS: dict[str, str] = {
     "Album name": "name",
     "Artist name": "artist_name",
 }
-FORMAT_OPTIONS: dict[str, AudioFormat] = {
+_FORMAT_OPTIONS: dict[str, AudioFormat] = {
     "MP3": "mp32",
     "MP3 (smaller)": "mp31",
     "OGG": "ogg",
@@ -134,15 +134,15 @@ def render_track_search(client_id: str, account: Account | None) -> None:
         client_id: Jamendo client id.
         account: The logged-in user, or None when nobody is logged in.
     """
-    st.write(TRACKS_INTRO)
+    st.write(_TRACKS_INTRO)
     context = JamendoContext(client_id=client_id, account=account)
     submitted = _search_form(personal=account is not None)
     if submitted is not None:
         query, only_followed = submitted
         chosen = _limit_to_followed(query, context) if only_followed else query
         if chosen is not None:
-            st.session_state[QUERY_KEY] = chosen
-    stored = st.session_state.get(QUERY_KEY)
+            st.session_state[_QUERY_KEY] = chosen
+    stored = st.session_state.get(_QUERY_KEY)
     if isinstance(stored, TrackQuery):
         _show_results(replace(context, audio_format=stored.page.audio_format), stored)
 
@@ -153,11 +153,11 @@ def render_album_search(context: JamendoContext) -> None:
     Args:
         context: Client id, audio format, and logged-in user.
     """
-    st.write(ALBUMS_INTRO)
+    st.write(_ALBUMS_INTRO)
     submitted = _album_form()
     if submitted is not None:
-        st.session_state[ALBUM_QUERY_KEY] = submitted
-    stored = st.session_state.get(ALBUM_QUERY_KEY)
+        st.session_state[_ALBUM_QUERY_KEY] = submitted
+    stored = st.session_state.get(_ALBUM_QUERY_KEY)
     if isinstance(stored, AlbumQuery):
         _show_albums(context, stored)
 
@@ -172,7 +172,7 @@ def _search_form(*, personal: bool) -> tuple[TrackQuery, bool] | None:
         The query and whether to limit it to followed artists when the user submits the form,
         otherwise None.
     """
-    with st.form(SEARCH_FORM_KEY):
+    with st.form(_SEARCH_FORM_KEY):
         search_text = st.text_input("Search", placeholder="Track, artist, album, or tag")
         only_followed = personal and st.checkbox(
             "Only artists I follow",
@@ -214,7 +214,7 @@ def _limit_to_followed(query: TrackQuery, context: JamendoContext) -> TrackQuery
         st.error(str(error))
         return None
     if not artists:
-        st.warning(FOLLOWS_NOBODY)
+        st.warning(_FOLLOWS_NOBODY)
         return None
     ids = tuple(artist.id for artist in artists[:MAX_ARTIST_FILTER])
     return replace(query, artist_ids=ids)
@@ -227,18 +227,18 @@ def _text_filter_inputs() -> tuple[str, tuple[str, ...], TagMode, str]:
         The artist, selected genres, genre match mode, and lyrics language.
     """
     artist = st.text_input("Artist")
-    selected = st.multiselect("Genres", GENRES)
+    selected = st.multiselect("Genres", _GENRES)
     tags = tuple(str(tag) for tag in selected)
     match_label = str(
         st.radio(
             "Genre match",
-            list(TAG_MODES),
+            list(_TAG_MODES),
             horizontal=True,
             help="Match all selected genres, or any of them.",
         ),
     )
     language = st.text_input("Lyrics language", placeholder="en")
-    return artist, tags, TAG_MODES[match_label], language
+    return artist, tags, _TAG_MODES[match_label], language
 
 
 def _sound_filter_inputs() -> SoundFilters:
@@ -247,15 +247,15 @@ def _sound_filter_inputs() -> SoundFilters:
     Returns:
         The selected sound filters.
     """
-    vocal_label = str(st.selectbox("Vocals", list(VOCAL_OPTIONS)))
-    acoustic_label = str(st.selectbox("Acoustics", list(ACOUSTIC_OPTIONS)))
-    gender_label = str(st.selectbox("Singer", list(GENDER_OPTIONS)))
-    selected = st.multiselect("Speed", list(SPEED_OPTIONS))
-    speeds = tuple(SPEED_OPTIONS[str(label)] for label in selected)
+    vocal_label = str(st.selectbox("Vocals", list(_VOCAL_OPTIONS)))
+    acoustic_label = str(st.selectbox("Acoustics", list(_ACOUSTIC_OPTIONS)))
+    gender_label = str(st.selectbox("Singer", list(_GENDER_OPTIONS)))
+    selected = st.multiselect("Speed", list(_SPEED_OPTIONS))
+    speeds = tuple(_SPEED_OPTIONS[str(label)] for label in selected)
     return SoundFilters(
-        vocal_instrumental=VOCAL_OPTIONS[vocal_label],
-        acoustic_electric=ACOUSTIC_OPTIONS[acoustic_label],
-        gender=GENDER_OPTIONS[gender_label],
+        vocal_instrumental=_VOCAL_OPTIONS[vocal_label],
+        acoustic_electric=_ACOUSTIC_OPTIONS[acoustic_label],
+        gender=_GENDER_OPTIONS[gender_label],
         speeds=speeds,
     )
 
@@ -296,12 +296,12 @@ def _page_inputs() -> PageRequest:
     Returns:
         The selected page request.
     """
-    order_label = str(st.selectbox("Sort", list(ORDER_OPTIONS)))
-    format_label = str(st.selectbox("Audio format", list(FORMAT_OPTIONS)))
-    limit = int(st.selectbox("Tracks per page", PAGE_SIZES))
+    order_label = str(st.selectbox("Sort", list(_ORDER_OPTIONS)))
+    format_label = str(st.selectbox("Audio format", list(_FORMAT_OPTIONS)))
+    limit = int(st.selectbox("Tracks per page", _PAGE_SIZES))
     return PageRequest(
-        order=ORDER_OPTIONS[order_label],
-        audio_format=FORMAT_OPTIONS[format_label],
+        order=_ORDER_OPTIONS[order_label],
+        audio_format=_FORMAT_OPTIONS[format_label],
         limit=limit,
     )
 
@@ -326,7 +326,7 @@ def _show_results(context: JamendoContext, query: TrackQuery) -> None:
     st.caption(page_label(page.offset, len(page.tracks), page.total))
     offset = page_buttons(page.offset, page.limit, page.total, "tracks")
     if offset is not None:
-        st.session_state[QUERY_KEY] = query.page_at(offset)
+        st.session_state[_QUERY_KEY] = query.page_at(offset)
         st.rerun()
     if not page.tracks:
         st.info("No tracks on this page.")
@@ -340,7 +340,7 @@ def _explain_album_results(page: TrackPage) -> None:
     Args:
         page: Page of tracks taken from albums.
     """
-    st.warning(FROM_ALBUMS)
+    st.warning(_FROM_ALBUMS)
     if page.skipped_filters:
         st.caption(f"Not applied: {', '.join(page.skipped_filters)}.")
 
@@ -365,15 +365,17 @@ def _album_form() -> AlbumQuery | None:
     Returns:
         A query when the user submits the form, otherwise None.
     """
-    with st.form(ALBUM_FORM_KEY):
+    with st.form(_ALBUM_FORM_KEY):
         name = st.text_input("Album", placeholder="Words in the album name", key="album-name")
         artist = st.text_input("Album artist", key="album-artist")
-        order_label = str(st.selectbox("Sort", list(ALBUM_ORDER_OPTIONS), key="album-order"))
-        limit = int(st.selectbox("Albums per page", PAGE_SIZES, key="album-limit"))
+        order_label = str(st.selectbox("Sort", list(_ALBUM_ORDER_OPTIONS), key="album-order"))
+        limit = int(st.selectbox("Albums per page", _PAGE_SIZES, key="album-limit"))
         submitted = st.form_submit_button("Search albums")
     if not submitted:
         return None
-    return AlbumQuery(name=name, artist=artist, order=ALBUM_ORDER_OPTIONS[order_label], limit=limit)
+    return AlbumQuery(
+        name=name, artist=artist, order=_ALBUM_ORDER_OPTIONS[order_label], limit=limit
+    )
 
 
 def _show_albums(context: JamendoContext, query: AlbumQuery) -> None:
@@ -394,7 +396,7 @@ def _show_albums(context: JamendoContext, query: AlbumQuery) -> None:
     st.caption(page_label(page.offset, len(page.albums), page.total))
     offset = page_buttons(page.offset, page.limit, page.total, "albums")
     if offset is not None:
-        st.session_state[ALBUM_QUERY_KEY] = query.page_at(offset)
+        st.session_state[_ALBUM_QUERY_KEY] = query.page_at(offset)
         st.rerun()
     for index, album in enumerate(page.albums):
         render_album(album, context, f"albums-{page.offset}-{index}")

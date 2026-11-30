@@ -19,19 +19,19 @@ from music_genre_classification.results import mfcc_image, render_prediction
 if TYPE_CHECKING:
     from music_genre_classification.classifiers.base import GenreClassifier
 
-SECONDS_PER_MINUTE = 60
-MFCC_CONFIG = MfccConfig()
+_SECONDS_PER_MINUTE = 60
+_MFCC_CONFIG = MfccConfig()
 ANALYZE_LABEL = "Analyze"
-DECODE_ERROR = "Could not read this audio file."
-TOO_SHORT = "The audio is shorter than one segment, nothing to analyze."
+_DECODE_ERROR = "Could not read this audio file."
+_TOO_SHORT = "The audio is shorter than one segment, nothing to analyze."
 MODEL_KEY = "model"
-MAX_ANALYSIS_SECONDS = 300
+_MAX_ANALYSIS_SECONDS = 300
 NO_MODELS = (
     "No trained models found in `models/`. Train one with `make train-svm`, `make train-cnn` or "
     "`make train-transformer`, or copy existing weights with `make import-weights`."
 )
-MODEL_ERROR = "Could not load the selected model."
-FEATURE_CACHE_SIZE = 8
+_MODEL_ERROR = "Could not load the selected model."
+_FEATURE_CACHE_SIZE = 8
 
 
 @st.cache_resource
@@ -47,7 +47,7 @@ def _load_classifier(name: str) -> GenreClassifier:
     return CLASSIFIERS[name].load(model_path(name))
 
 
-@st.cache_data(max_entries=FEATURE_CACHE_SIZE, show_spinner=False)
+@st.cache_data(max_entries=_FEATURE_CACHE_SIZE, show_spinner=False)
 def _segments(audio: bytes) -> list[list[list[float]]]:
     """Extract MFCC segments once per recording, so reruns do not decode it again.
 
@@ -57,7 +57,7 @@ def _segments(audio: bytes) -> list[list[list[float]]]:
     Returns:
         One MFCC matrix (frames by coefficients) per segment of the first minutes.
     """
-    return extract_audio_mfcc(audio, MFCC_CONFIG, max_seconds=MAX_ANALYSIS_SECONDS)
+    return extract_audio_mfcc(audio, _MFCC_CONFIG, max_seconds=_MAX_ANALYSIS_SECONDS)
 
 
 def render_analysis(audio: bytes, key: str, tags: tuple[str, ...] = ()) -> None:
@@ -76,19 +76,19 @@ def render_analysis(audio: bytes, key: str, tags: tuple[str, ...] = ()) -> None:
         try:
             segments = _segments(audio)
         except AudioError:
-            st.error(DECODE_ERROR)
+            st.error(_DECODE_ERROR)
             return
         if not segments:
-            st.warning(TOO_SHORT)
+            st.warning(_TOO_SHORT)
             return
         try:
             prediction = predict_track(_load_classifier(name), segments)
         except (OSError, RuntimeError, KeyError, ValueError):
-            st.error(MODEL_ERROR)
+            st.error(_MODEL_ERROR)
             return
     st.caption(
         f"{len(segments)} segments of {prediction.segment_seconds:.0f} s classified by the "
-        f"{name} model (first {MAX_ANALYSIS_SECONDS // SECONDS_PER_MINUTE} minutes at most)."
+        f"{name} model (first {_MAX_ANALYSIS_SECONDS // _SECONDS_PER_MINUTE} minutes at most)."
     )
     render_prediction(prediction, tags, key)
     with st.expander("MFCC features"):

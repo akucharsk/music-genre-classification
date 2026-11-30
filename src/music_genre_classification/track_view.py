@@ -32,23 +32,23 @@ if TYPE_CHECKING:
     )
     from music_genre_classification.jamendo_auth import Account
 
-SECONDS_PER_MINUTE = 60
-SIMILAR_LIMIT = 10
-MEMO_KEY = "jamendo_memo"
+_SECONDS_PER_MINUTE = 60
+_SIMILAR_LIMIT = 10
+_MEMO_KEY = "jamendo_memo"
 LIBRARY_PREFIX = "library:"
 # Depth of a card: top-level cards show artwork, cards inside an album or playlist do not, and
 # similar tracks are the deepest level, so they do not offer similar tracks of their own.
-TOP_DEPTH = 0
-LISTING_DEPTH = 1
-SIMILAR_DEPTH = 2
-ARTWORK_COLUMNS = (1, 4)
-DOWNLOAD_DISABLED = "Download disabled by the artist"
-NO_SIMILAR = "Jamendo found no similar tracks."
-EMPTY_LISTING = "No playable tracks."
-SEND_LABEL = "Send to analysis"
-SEND_HELP = "Load this track into the Upload tab and analyze it there like an uploaded file."
-OPEN_UPLOAD_LABEL = "Open in the Upload tab"
-OPEN_UPLOAD_HELP = "This track is loaded in the Upload tab. Go there to analyze it."
+_TOP_DEPTH = 0
+_LISTING_DEPTH = 1
+_SIMILAR_DEPTH = 2
+_ARTWORK_COLUMNS = (1, 4)
+_DOWNLOAD_DISABLED = "Download disabled by the artist"
+_NO_SIMILAR = "Jamendo found no similar tracks."
+_EMPTY_LISTING = "No playable tracks."
+_SEND_LABEL = "Send to analysis"
+_SEND_HELP = "Load this track into the Upload tab and analyze it there like an uploaded file."
+_OPEN_UPLOAD_LABEL = "Open in the Upload tab"
+_OPEN_UPLOAD_HELP = "This track is loaded in the Upload tab. Go there to analyze it."
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,10 +103,10 @@ def remembered[T](key: str, load: Callable[[], T]) -> T:
     Returns:
         The remembered or freshly loaded value.
     """
-    memo = st.session_state.get(MEMO_KEY)
+    memo = st.session_state.get(_MEMO_KEY)
     if not isinstance(memo, dict):
         memo = {}
-        st.session_state[MEMO_KEY] = memo
+        st.session_state[_MEMO_KEY] = memo
     if key in memo:
         return cast("T", memo[key])
     value = load()
@@ -120,7 +120,7 @@ def forget(prefix: str) -> None:
     Args:
         prefix: Key prefix, e.g. ``LIBRARY_PREFIX`` after the user's library changed.
     """
-    memo = st.session_state.get(MEMO_KEY)
+    memo = st.session_state.get(_MEMO_KEY)
     if isinstance(memo, dict):
         for key in [name for name in memo if str(name).startswith(prefix)]:
             del memo[key]
@@ -170,7 +170,7 @@ def render_tracks(
     tracks: tuple[Track, ...],
     context: JamendoContext,
     key: str,
-    depth: int = TOP_DEPTH,
+    depth: int = _TOP_DEPTH,
 ) -> None:
     """Show a list of track cards.
 
@@ -181,14 +181,14 @@ def render_tracks(
         depth: How deeply the list is nested in other cards.
     """
     for index, track in enumerate(tracks):
-        render_track(track, context, f"{key}-{index}", depth)
+        _render_track(track, context, f"{key}-{index}", depth)
 
 
-def render_track(
+def _render_track(
     track: Track,
     context: JamendoContext,
     key: str,
-    depth: int = TOP_DEPTH,
+    depth: int = _TOP_DEPTH,
 ) -> None:
     """Show one track in a bordered container, with its cover at the top level.
 
@@ -199,8 +199,8 @@ def render_track(
         depth: How deeply the card is nested in other cards.
     """
     with st.container(border=True):
-        if depth == TOP_DEPTH and is_jamendo_media_url(track.image_url):
-            artwork, details = st.columns(ARTWORK_COLUMNS)
+        if depth == _TOP_DEPTH and is_jamendo_media_url(track.image_url):
+            artwork, details = st.columns(_ARTWORK_COLUMNS)
             with artwork:
                 st.image(track.image_url, width="stretch", alt=track.name)
             with details:
@@ -220,7 +220,7 @@ def render_album(album: Album, context: JamendoContext, key: str, *, can_save: b
     """
     with st.container(border=True):
         if is_jamendo_media_url(album.image_url):
-            artwork, details = st.columns(ARTWORK_COLUMNS)
+            artwork, details = st.columns(_ARTWORK_COLUMNS)
             with artwork:
                 st.image(album.image_url, width="stretch", alt=album.name)
             with details:
@@ -255,7 +255,7 @@ def render_playlist(playlist: Playlist, context: JamendoContext, key: str) -> No
         _render_listing(f"playlist:{playlist.id}:{context.audio_format}", _load, context, key)
 
 
-def run_action(
+def _run_action(
     context: JamendoContext, action: Callable[[JamendoClient, str], None], done: str
 ) -> None:
     """Change the logged-in user's library and report the outcome.
@@ -295,7 +295,7 @@ def _render_track_details(track: Track, context: JamendoContext, key: str, depth
     _render_track_actions(track, context, key)
     if track.license_url:
         st.caption(f"License: {track.license_url}")
-    if depth < SIMILAR_DEPTH:
+    if depth < _SIMILAR_DEPTH:
         _render_similar(track, context, key)
 
 
@@ -326,7 +326,7 @@ def _clock(duration: int) -> str:
     Returns:
         Text such as ``2:05``.
     """
-    minutes, seconds = divmod(max(duration, 0), SECONDS_PER_MINUTE)
+    minutes, seconds = divmod(max(duration, 0), _SECONDS_PER_MINUTE)
     return f"{minutes}:{seconds:02d}"
 
 
@@ -366,14 +366,14 @@ def _render_send(track: Track, context: JamendoContext, key: str) -> None:
     sent = sent_track()
     if sent is not None and sent.track.id == track.id and sent.audio_format == context.audio_format:
         st.button(
-            OPEN_UPLOAD_LABEL,
+            _OPEN_UPLOAD_LABEL,
             key=f"open-upload-{key}",
             type="primary",
-            help=OPEN_UPLOAD_HELP,
+            help=_OPEN_UPLOAD_HELP,
             on_click=open_upload_tab,
         )
         return
-    if st.button(SEND_LABEL, key=f"send-{key}", help=SEND_HELP):
+    if st.button(_SEND_LABEL, key=f"send-{key}", help=_SEND_HELP):
         _send_to_upload(track, context)
 
 
@@ -403,7 +403,7 @@ def _render_download(track: Track, context: JamendoContext, key: str) -> None:
         key: Unique suffix for the widget key of this track.
     """
     if not track.can_download or not is_jamendo_media_url(track.download_url):
-        st.caption(DOWNLOAD_DISABLED)
+        st.caption(_DOWNLOAD_DISABLED)
         return
     url = track.download_url
     client_id = context.client_id
@@ -443,19 +443,19 @@ def _render_track_actions(track: Track, context: JamendoContext, key: str) -> No
             f"Follow {track.artist_name}", key=f"follow-{key}"
         )
     if favorite:
-        run_action(
+        _run_action(
             context,
             lambda client, token: client.mark_track(token, track.id, "favorite"),
             f"Added {track.name} to your Jamendo favorites.",
         )
     if like:
-        run_action(
+        _run_action(
             context,
             lambda client, token: client.mark_track(token, track.id, "like"),
             f"Liked {track.name} on Jamendo.",
         )
     if follow:
-        run_action(
+        _run_action(
             context,
             lambda client, token: client.follow_artist(token, track.artist_id),
             f"You now follow {track.artist_name} on Jamendo.",
@@ -480,7 +480,7 @@ def _render_similar(track: Track, context: JamendoContext, key: str) -> None:
             The tracks Jamendo considers similar, most similar first.
         """
         with open_client(context.client_id) as client:
-            return client.similar_tracks(track.id, context.page(SIMILAR_LIMIT)).tracks
+            return client.similar_tracks(track.id, context.page(_SIMILAR_LIMIT)).tracks
 
     try:
         similar = remembered(f"similar:{track.id}:{context.audio_format}", _load)
@@ -488,9 +488,9 @@ def _render_similar(track: Track, context: JamendoContext, key: str) -> None:
         st.error(str(error))
         return
     if not similar:
-        st.caption(NO_SIMILAR)
+        st.caption(_NO_SIMILAR)
         return
-    render_tracks(similar, context, f"{key}-similar", SIMILAR_DEPTH)
+    render_tracks(similar, context, f"{key}-similar", _SIMILAR_DEPTH)
 
 
 def _render_album_details(
@@ -513,7 +513,7 @@ def _render_album_details(
         and context.account is not None
         and st.button("Save to my albums", key=f"save-album-{key}")
     ):
-        run_action(
+        _run_action(
             context,
             lambda client, token: client.save_album(token, album.id),
             f"Added {album.name} to your Jamendo albums.",
@@ -554,6 +554,6 @@ def _render_listing(
         st.error(str(error))
         return
     if not tracks:
-        st.caption(EMPTY_LISTING)
+        st.caption(_EMPTY_LISTING)
         return
-    render_tracks(tracks, context, f"{key}-track", LISTING_DEPTH)
+    render_tracks(tracks, context, f"{key}-track", _LISTING_DEPTH)

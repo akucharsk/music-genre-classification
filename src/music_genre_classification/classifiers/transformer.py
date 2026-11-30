@@ -15,21 +15,21 @@ from music_genre_classification.classifiers.torch_base import TorchClassifier, T
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-D_MODEL = 128
-NUM_HEADS = 4
-NUM_LAYERS = 4
-FEEDFORWARD_DIM = 256
-DROPOUT = 0.4
-HEAD_HIDDEN = 128
-MAX_LENGTH = 5000
-POSITION_BASE = 10000.0
-NOISE_STD = 0.005
-MAX_SHIFT = 5
-FREQUENCY_MASK_DIVISOR = 5
-TIME_MASK_DIVISOR = 10
+_D_MODEL = 128
+_NUM_HEADS = 4
+_NUM_LAYERS = 4
+_FEEDFORWARD_DIM = 256
+_DROPOUT = 0.4
+_HEAD_HIDDEN = 128
+_MAX_LENGTH = 5000
+_POSITION_BASE = 10000.0
+_NOISE_STD = 0.005
+_MAX_SHIFT = 5
+_FREQUENCY_MASK_DIVISOR = 5
+_TIME_MASK_DIVISOR = 10
 
 
-class PositionalEncoding(nn.Module):
+class _PositionalEncoding(nn.Module):
     """Adds fixed sine and cosine position information to a sequence.
 
     Attributes:
@@ -38,7 +38,7 @@ class PositionalEncoding(nn.Module):
 
     table: torch.Tensor
 
-    def __init__(self, d_model: int, max_length: int = MAX_LENGTH) -> None:
+    def __init__(self, d_model: int, max_length: int = _MAX_LENGTH) -> None:
         """Precompute the encoding table.
 
         Args:
@@ -48,7 +48,7 @@ class PositionalEncoding(nn.Module):
         super().__init__()
         position = torch.arange(max_length, dtype=torch.float32).unsqueeze(1)
         scale = torch.exp(
-            torch.arange(0, d_model, 2).float() * (-math.log(POSITION_BASE) / d_model)
+            torch.arange(0, d_model, 2).float() * (-math.log(_POSITION_BASE) / d_model)
         )
         table = torch.zeros(max_length, d_model)
         table[:, 0::2] = torch.sin(position * scale)
@@ -68,7 +68,7 @@ class PositionalEncoding(nn.Module):
         return x + self.table[:, : x.size(1), :]
 
 
-class TransformerNetwork(nn.Module):
+class _TransformerNetwork(nn.Module):
     """Linear projection, positional encoding, encoder layers, mean pooling and a head."""
 
     def __init__(self, num_classes: int, feature_dim: int) -> None:
@@ -80,21 +80,21 @@ class TransformerNetwork(nn.Module):
         """
         super().__init__()
         # Layer names match the weights of the original project so they load unchanged.
-        self.input_proj = nn.Linear(feature_dim, D_MODEL)
-        self.positional_encoding = PositionalEncoding(D_MODEL)
+        self.input_proj = nn.Linear(feature_dim, _D_MODEL)
+        self.positional_encoding = _PositionalEncoding(_D_MODEL)
         layer = nn.TransformerEncoderLayer(
-            d_model=D_MODEL,
-            nhead=NUM_HEADS,
-            dim_feedforward=FEEDFORWARD_DIM,
-            dropout=DROPOUT,
+            d_model=_D_MODEL,
+            nhead=_NUM_HEADS,
+            dim_feedforward=_FEEDFORWARD_DIM,
+            dropout=_DROPOUT,
             batch_first=True,
         )
-        self.transformer = nn.TransformerEncoder(layer, num_layers=NUM_LAYERS)
+        self.transformer = nn.TransformerEncoder(layer, num_layers=_NUM_LAYERS)
         self.classifier = nn.Sequential(
-            nn.Linear(D_MODEL, HEAD_HIDDEN),
+            nn.Linear(_D_MODEL, _HEAD_HIDDEN),
             nn.ReLU(),
-            nn.Dropout(DROPOUT),
-            nn.Linear(HEAD_HIDDEN, num_classes),
+            nn.Dropout(_DROPOUT),
+            nn.Linear(_HEAD_HIDDEN, num_classes),
         )
 
     @override
@@ -136,7 +136,7 @@ class TransformerClassifier(TorchClassifier):
         Returns:
             The Transformer.
         """
-        return TransformerNetwork(num_classes, feature_dim)
+        return _TransformerNetwork(num_classes, feature_dim)
 
     @override
     def prepare(self, features: NDArray[np.float64]) -> torch.Tensor:
@@ -177,10 +177,10 @@ def _augment_segment(segment: NDArray[np.float64], rng: np.random.Generator) -> 
         Augmented copy of the matrix.
     """
     frames, coefficients = segment.shape
-    noisy = segment + rng.normal(0.0, NOISE_STD, segment.shape)
-    shifted = np.roll(noisy, int(rng.integers(-MAX_SHIFT, MAX_SHIFT)), axis=0)
-    frequency_width = int(rng.integers(0, max(coefficients // FREQUENCY_MASK_DIVISOR, 1)))
-    time_width = int(rng.integers(0, max(frames // TIME_MASK_DIVISOR, 1)))
+    noisy = segment + rng.normal(0.0, _NOISE_STD, segment.shape)
+    shifted = np.roll(noisy, int(rng.integers(-_MAX_SHIFT, _MAX_SHIFT)), axis=0)
+    frequency_width = int(rng.integers(0, max(coefficients // _FREQUENCY_MASK_DIVISOR, 1)))
+    time_width = int(rng.integers(0, max(frames // _TIME_MASK_DIVISOR, 1)))
     frequency_start = int(rng.integers(0, coefficients - frequency_width + 1))
     time_start = int(rng.integers(0, frames - time_width + 1))
     shifted[

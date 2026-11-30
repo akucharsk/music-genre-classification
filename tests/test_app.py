@@ -49,6 +49,7 @@ APP_PATH = Path(__file__).parents[1] / "src" / "music_genre_classification" / "a
 APP_TIMEOUT_SECONDS = 30
 SECRET = "test-secret"
 ACCOUNT_KEY = "jamendo_account"
+COOKIE_READER_KEY = "jamendo-login-cookie"
 TABS_KEY = "main-tabs"
 AUDIO_URL = "https://prod-1.storage.jamendo.com/?trackid=1&format=mp32"
 DOWNLOAD_URL = "https://prod-1.storage.jamendo.com/download/track/1/mp32/"
@@ -93,7 +94,7 @@ def browser(monkeypatch: pytest.MonkeyPatch) -> _Browser:
     state = _Browser(LoginStore())
     monkeypatch.setattr("music_genre_classification.account_view._login_store", lambda: state.store)
     monkeypatch.setattr(
-        "music_genre_classification.account_view._browser_login_id", lambda: state.cookie
+        "music_genre_classification.account_view._sent_login_id", lambda: state.cookie
     )
     return state
 
@@ -102,6 +103,8 @@ def browser(monkeypatch: pytest.MonkeyPatch) -> _Browser:
 def _no_jamendo_login(monkeypatch: pytest.MonkeyPatch, browser: _Browser) -> None:
     """Start every test without Jamendo login settings, with fresh fakes and no saved login."""
     assert browser.cookie is None
+    # Reading the developer's secrets.toml would also copy its values into the environment.
+    monkeypatch.setattr("music_genre_classification.account_view._secret", lambda _name: None)
     monkeypatch.delenv("JAMENDO_CLIENT_SECRET", raising=False)
     monkeypatch.delenv("JAMENDO_REDIRECT_URI", raising=False)
     _FakeJamendo.queries = []
@@ -436,6 +439,20 @@ def test_login_survives_a_page_reload(browser: _Browser) -> None:
     assert _FakeOAuth.exchanged == ["the-code"]
     assert any(item.value == "Logged in as Listener" for item in reloaded.sidebar.text)
     assert reloaded.session_state[ACCOUNT_KEY].token.access_token == "fresh-access"
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_login_survives_a_reload_when_only_the_page_sees_the_cookie(browser: _Browser) -> None:
+    """Behind a proxy that drops cookies, the page reports the cookie and the login carries on."""
+    login_id = _log_in_through_jamendo()
+    assert browser.cookie is None
+
+    reloaded = _app()
+    reloaded.session_state[COOKIE_READER_KEY] = {"login_id": login_id}
+    reloaded.run()
+
+    assert not reloaded.exception
+    assert any(item.value == "Logged in as Listener" for item in reloaded.sidebar.text)
 
 
 @pytest.mark.usefixtures("jamendo")

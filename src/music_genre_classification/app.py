@@ -12,9 +12,9 @@ from music_genre_classification.search_view import render_album_search, render_t
 from music_genre_classification.track_view import JamendoContext
 from music_genre_classification.upload_view import TABS_KEY, UPLOAD_TAB, render_upload
 
-CLIENT_ID_SETTING = "JAMENDO_CLIENT_ID"
-TABS = (UPLOAD_TAB, "Jamendo tracks", "Jamendo albums", "My Jamendo")
-CLIENT_ID_HELP = (
+_CLIENT_ID_SETTING = "JAMENDO_CLIENT_ID"
+_TABS = (UPLOAD_TAB, "Jamendo tracks", "Jamendo albums", "My Jamendo")
+_CLIENT_ID_HELP = (
     "Add a Jamendo client id to search tracks. Set `JAMENDO_CLIENT_ID` in the "
     "environment or in `.streamlit/secrets.toml`. "
     "Create one at [devportal.jamendo.com](https://devportal.jamendo.com/)."
@@ -41,12 +41,14 @@ def _render_tabs(client_id: str | None) -> None:
         client_id: Jamendo client id, or None when it is not configured.
     """
     account = None if client_id is None else account_sidebar(client_id)
-    upload_tab, tracks_tab, albums_tab, library_tab = st.tabs(TABS, key=TABS_KEY, on_change="rerun")
+    upload_tab, tracks_tab, albums_tab, library_tab = st.tabs(
+        _TABS, key=TABS_KEY, on_change="rerun"
+    )
     with upload_tab:
         render_upload()
     with tracks_tab:
         if client_id is None:
-            st.info(CLIENT_ID_HELP)
+            st.info(_CLIENT_ID_HELP)
         else:
             render_track_search(client_id, account)
     for tab, render in ((albums_tab, render_album_search), (library_tab, render_library)):
@@ -54,7 +56,7 @@ def _render_tabs(client_id: str | None) -> None:
             continue
         with tab:
             if client_id is None:
-                st.info(CLIENT_ID_HELP)
+                st.info(_CLIENT_ID_HELP)
             else:
                 render(JamendoContext(client_id=client_id, account=account))
 
@@ -63,4 +65,4 @@ st.set_page_config(page_title="Music Genre Classification")
 st.title("Music Genre Classification")
 
 _model_picker()
-_render_tabs(read_setting(CLIENT_ID_SETTING))
+_render_tabs(read_setting(_CLIENT_ID_SETTING))

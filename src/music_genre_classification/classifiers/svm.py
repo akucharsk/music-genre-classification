@@ -21,9 +21,9 @@ if TYPE_CHECKING:
 
     from music_genre_classification.dataset import Split
 
-PCA_COMPONENTS = 50
-SVM_C = 5
-SVM_GAMMA = "scale"  # a fixed 0.001 predicted a single genre on unscaled MFCCs
+_PCA_COMPONENTS = 50
+_SVM_C = 5
+_SVM_GAMMA = "scale"  # a fixed 0.001 predicted a single genre on unscaled MFCCs
 
 
 class SvmClassifier:
@@ -53,11 +53,11 @@ class SvmClassifier:
         """
         self._genres = split.train.genres
         flat = _flatten(split.train.features)
-        components = min(PCA_COMPONENTS, *flat.shape)
+        components = min(_PCA_COMPONENTS, *flat.shape)
         self._pipeline = make_pipeline(
             PCA(n_components=components, random_state=RANDOM_SEED),
             CalibratedClassifierCV(
-                SVC(kernel="rbf", C=SVM_C, gamma=SVM_GAMMA, random_state=RANDOM_SEED),
+                SVC(kernel="rbf", C=_SVM_C, gamma=_SVM_GAMMA, random_state=RANDOM_SEED),
                 ensemble=False,
             ),
         )

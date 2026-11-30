@@ -23,11 +23,11 @@ if TYPE_CHECKING:
 
     from music_genre_classification.dataset import Dataset, Split
 
-LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-PREDICT_BATCH_SIZE = 256
-LR_REDUCTION_FACTOR = 0.5
+_DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+_PREDICT_BATCH_SIZE = 256
+_LR_REDUCTION_FACTOR = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +148,7 @@ class TorchClassifier(ABC):
         rng = np.random.default_rng(RANDOM_SEED)
         self._genres = split.train.genres
         self._feature_dim = split.train.features.shape[2]
-        network = self.build_network(len(self._genres), self._feature_dim).to(DEVICE)
+        network = self.build_network(len(self._genres), self._feature_dim).to(_DEVICE)
         self._network = network
         train_x = self.prepare(self.augment(split.train.features, rng))
         val_x = self.prepare(split.validation.features)
@@ -163,7 +163,7 @@ class TorchClassifier(ABC):
         self.history = History()
         for epoch in range(self.config.epochs):
             self._run_epoch(network, train_loader, val_loader, optimizer, scheduler)
-            LOGGER.info(
+            _LOGGER.info(
                 "Epoch %d/%d train loss %.4f acc %.4f | val loss %.4f acc %.4f",
                 epoch + 1,
                 self.config.epochs,
@@ -192,8 +192,8 @@ class TorchClassifier(ABC):
         self._network.eval()
         batches = []
         with torch.no_grad():
-            for start in range(0, len(inputs), PREDICT_BATCH_SIZE):
-                logits = self._network(inputs[start : start + PREDICT_BATCH_SIZE].to(DEVICE))
+            for start in range(0, len(inputs), _PREDICT_BATCH_SIZE):
+                logits = self._network(inputs[start : start + _PREDICT_BATCH_SIZE].to(_DEVICE))
                 batches.append(functional.softmax(logits, dim=1).cpu().numpy())
         return np.concatenate(batches).astype(np.float64)
 
@@ -230,7 +230,7 @@ class TorchClassifier(ABC):
         Returns:
             The restored classifier, ready to predict.
         """
-        payload = torch.load(path, map_location=DEVICE, weights_only=True)
+        payload = torch.load(path, map_location=_DEVICE, weights_only=True)
         if "state_dict" in payload:
             weights = payload["state_dict"]
             genres = tuple(payload["genres"])
@@ -242,7 +242,7 @@ class TorchClassifier(ABC):
         classifier._feature_dim = feature_dim
         network = classifier.build_network(len(genres), feature_dim)
         network.load_state_dict(weights)
-        classifier._network = network.to(DEVICE)
+        classifier._network = network.to(_DEVICE)
         return classifier
 
     def _loader(
@@ -277,7 +277,7 @@ class TorchClassifier(ABC):
         if self.config.lr_patience is None:
             return None
         return torch.optim.lr_scheduler.ReduceLROnPlateau(
-            optimizer, factor=LR_REDUCTION_FACTOR, patience=self.config.lr_patience
+            optimizer, factor=_LR_REDUCTION_FACTOR, patience=self.config.lr_patience
         )
 
     def _run_epoch(
@@ -329,7 +329,7 @@ def _epoch(
     count = 0
     with torch.set_grad_enabled(training):
         for inputs, targets in loader:
-            inputs, targets = inputs.to(DEVICE), targets.to(DEVICE)  # ruff: ignore[redefined-loop-name]
+            inputs, targets = inputs.to(_DEVICE), targets.to(_DEVICE)  # ruff: ignore[redefined-loop-name]
             logits = network(inputs)
             loss = functional.cross_entropy(logits, targets)
             if optimizer is not None:
