@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-REQUIRED_KEYS = ("genres", "labels", "tracks", "mfcc")
-VALIDATION_FOLDS = 5  # one fold, i.e. 20 %, is held out for validation
+_REQUIRED_KEYS = ("genres", "labels", "tracks", "mfcc")
+_VALIDATION_FOLDS = 5  # one fold, i.e. 20 %, is held out for validation
 RANDOM_SEED = 42
 # Genres of GTZAN in the alphabetical order the preprocessing step labels them in.
 GTZAN_GENRES = (
@@ -83,8 +83,8 @@ def load_dataset(path: Path) -> Dataset:
     except (OSError, json.JSONDecodeError) as error:
         msg = f"Could not read dataset: {path}"
         raise DatasetError(msg) from error
-    if not isinstance(raw, dict) or any(key not in raw for key in REQUIRED_KEYS):
-        msg = f"Dataset must contain: {', '.join(REQUIRED_KEYS)}"
+    if not isinstance(raw, dict) or any(key not in raw for key in _REQUIRED_KEYS):
+        msg = f"Dataset must contain: {', '.join(_REQUIRED_KEYS)}"
         raise DatasetError(msg)
     labels = np.asarray(raw["labels"], dtype=np.int64)
     if len(labels) == 0 or not len(labels) == len(raw["mfcc"]) == len(raw["tracks"]):
@@ -111,7 +111,7 @@ def split_dataset(dataset: Dataset, *, seed: int = RANDOM_SEED) -> Split:
     Returns:
         The train and validation datasets.
     """
-    splitter = StratifiedGroupKFold(n_splits=VALIDATION_FOLDS, shuffle=True, random_state=seed)
+    splitter = StratifiedGroupKFold(n_splits=_VALIDATION_FOLDS, shuffle=True, random_state=seed)
     train_index, validation_index = next(
         splitter.split(dataset.features, dataset.labels, groups=dataset.tracks)
     )

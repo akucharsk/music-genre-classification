@@ -14,14 +14,14 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-CHANNELS = (32, 64, 128)
-CONV_DROPOUT = 0.25
-HEAD_HIDDEN = 64
-HEAD_DROPOUT = 0.3
-NORMALIZATION_EPSILON = 1e-9
+_CHANNELS = (32, 64, 128)
+_CONV_DROPOUT = 0.25
+_HEAD_HIDDEN = 64
+_HEAD_DROPOUT = 0.3
+_NORMALIZATION_EPSILON = 1e-9
 
 
-class CnnNetwork(nn.Module):
+class _CnnNetwork(nn.Module):
     """Three convolution blocks, global average pooling and a small classifier head."""
 
     def __init__(self, num_classes: int) -> None:
@@ -32,15 +32,15 @@ class CnnNetwork(nn.Module):
         """
         super().__init__()
         # Layer names match the weights of the original project so they load unchanged.
-        self.conv1 = _conv_block(1, CHANNELS[0])
-        self.conv2 = _conv_block(CHANNELS[0], CHANNELS[1])
-        self.conv3 = _conv_block(CHANNELS[1], CHANNELS[2])
+        self.conv1 = _conv_block(1, _CHANNELS[0])
+        self.conv2 = _conv_block(_CHANNELS[0], _CHANNELS[1])
+        self.conv3 = _conv_block(_CHANNELS[1], _CHANNELS[2])
         self.global_avg = nn.AdaptiveAvgPool2d((1, 1))
         self.fc = nn.Sequential(
-            nn.Linear(CHANNELS[-1], HEAD_HIDDEN),
+            nn.Linear(_CHANNELS[-1], _HEAD_HIDDEN),
             nn.ReLU(),
-            nn.Dropout(HEAD_DROPOUT),
-            nn.Linear(HEAD_HIDDEN, num_classes),
+            nn.Dropout(_HEAD_DROPOUT),
+            nn.Linear(_HEAD_HIDDEN, num_classes),
         )
 
     @override
@@ -83,7 +83,7 @@ class CnnClassifier(TorchClassifier):
             The CNN.
         """
         del feature_dim
-        return CnnNetwork(num_classes)
+        return _CnnNetwork(num_classes)
 
     @override
     def prepare(self, features: NDArray[np.float64]) -> torch.Tensor:
@@ -97,7 +97,7 @@ class CnnClassifier(TorchClassifier):
         """
         mean = features.mean(axis=(1, 2), keepdims=True)
         std = features.std(axis=(1, 2), keepdims=True)
-        normalized = (features - mean) / (std + NORMALIZATION_EPSILON)
+        normalized = (features - mean) / (std + _NORMALIZATION_EPSILON)
         return torch.as_tensor(normalized, dtype=torch.float32).unsqueeze(1)
 
 
@@ -116,5 +116,5 @@ def _conv_block(in_channels: int, out_channels: int) -> nn.Module:
         nn.BatchNorm2d(out_channels),
         nn.ReLU(),
         nn.MaxPool2d(2, 2),
-        nn.Dropout(CONV_DROPOUT),
+        nn.Dropout(_CONV_DROPOUT),
     )
