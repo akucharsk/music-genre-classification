@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from music_genre_classification.classifiers.base import GenreClassifier
 
-LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 
 def train(
@@ -67,8 +67,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     evaluation = train(args.model, args.data, args.model_dir, args.epochs)
-    LOGGER.info("Validation accuracy: %.3f\n%s", evaluation.accuracy, evaluation.report)
-    LOGGER.info("Saved model to %s", model_path(args.model, args.model_dir))
+    _LOGGER.info("Validation accuracy: %.3f\n%s", evaluation.accuracy, evaluation.report)
+    _LOGGER.info("Saved model to %s", model_path(args.model, args.model_dir))
 
 
 def _create(name: str, epochs: int | None) -> GenreClassifier:

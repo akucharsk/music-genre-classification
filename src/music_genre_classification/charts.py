@@ -14,13 +14,13 @@ from music_genre_classification.prediction import SEGMENT_SECONDS
 if TYPE_CHECKING:
     from music_genre_classification.prediction import Prediction
 
-GENRE_COLUMN = "Genre"
-SHARE_COLUMN = "Share of segments (%)"
-TIME_COLUMN = "Time (s)"
-PROBABILITY_COLUMN = "Probability (%)"
-PERCENT = 100
-CHART_HEIGHT = 300
-INACTIVE_OPACITY = 0.15
+_GENRE_COLUMN = "Genre"
+_SHARE_COLUMN = "Share of segments (%)"
+_TIME_COLUMN = "Time (s)"
+_PROBABILITY_COLUMN = "Probability (%)"
+_PERCENT = 100
+_CHART_HEIGHT = 300
+_INACTIVE_OPACITY = 0.15
 TIME_STEPS = (SEGMENT_SECONDS, 10.0, 30.0, 60.0)
 
 
@@ -101,7 +101,7 @@ class SharesChart:
             The bar chart.
         """
         rows = [
-            {GENRE_COLUMN: genre, SHARE_COLUMN: round(float(share) * PERCENT, 1)}
+            {_GENRE_COLUMN: genre, _SHARE_COLUMN: round(float(share) * _PERCENT, 1)}
             for genre, share in zip(prediction.genres, prediction.shares, strict=True)
         ]
         chart: alt.Chart = (
@@ -109,11 +109,11 @@ class SharesChart:
             .Chart(pd.DataFrame(rows))
             .mark_bar()
             .encode(
-                x=alt.X(f"{GENRE_COLUMN}:N", sort="-y"),
-                y=alt.Y(f"{SHARE_COLUMN}:Q"),
-                tooltip=[GENRE_COLUMN, SHARE_COLUMN],
+                x=alt.X(f"{_GENRE_COLUMN}:N", sort="-y"),
+                y=alt.Y(f"{_SHARE_COLUMN}:Q"),
+                tooltip=[_GENRE_COLUMN, _SHARE_COLUMN],
             )
-            .properties(height=CHART_HEIGHT)
+            .properties(height=_CHART_HEIGHT)
         )
         return chart
 
@@ -142,23 +142,23 @@ class TimelineChart:
         Returns:
             The line chart.
         """
-        selection = alt.selection_point(fields=[GENRE_COLUMN], bind="legend")
+        selection = alt.selection_point(fields=[_GENRE_COLUMN], bind="legend")
         chart: alt.Chart = (
             alt
             .Chart(pd.DataFrame(_long_rows(prediction)))
             .mark_line()
             .encode(
-                x=alt.X(f"{TIME_COLUMN}:Q"),
-                y=alt.Y(f"{PROBABILITY_COLUMN}:Q"),
-                color=f"{GENRE_COLUMN}:N",
+                x=alt.X(f"{_TIME_COLUMN}:Q"),
+                y=alt.Y(f"{_PROBABILITY_COLUMN}:Q"),
+                color=f"{_GENRE_COLUMN}:N",
                 opacity=alt
                 .when(selection)
                 .then(alt.value(1.0))
-                .otherwise(alt.value(INACTIVE_OPACITY)),
-                tooltip=[GENRE_COLUMN, TIME_COLUMN, PROBABILITY_COLUMN],
+                .otherwise(alt.value(_INACTIVE_OPACITY)),
+                tooltip=[_GENRE_COLUMN, _TIME_COLUMN, _PROBABILITY_COLUMN],
             )
             .add_params(selection)
-            .properties(height=CHART_HEIGHT)
+            .properties(height=_CHART_HEIGHT)
         )
         return chart
 
@@ -202,12 +202,12 @@ class HeatmapChart:
             .Chart(pd.DataFrame(_long_rows(prediction.binned(self.step_seconds))))
             .mark_rect()
             .encode(
-                x=alt.X(f"{TIME_COLUMN}:O"),
-                y=alt.Y(f"{GENRE_COLUMN}:N"),
-                color=alt.Color(f"{PROBABILITY_COLUMN}:Q", scale=alt.Scale(scheme="viridis")),
-                tooltip=[GENRE_COLUMN, TIME_COLUMN, PROBABILITY_COLUMN],
+                x=alt.X(f"{_TIME_COLUMN}:O"),
+                y=alt.Y(f"{_GENRE_COLUMN}:N"),
+                color=alt.Color(f"{_PROBABILITY_COLUMN}:Q", scale=alt.Scale(scheme="viridis")),
+                tooltip=[_GENRE_COLUMN, _TIME_COLUMN, _PROBABILITY_COLUMN],
             )
-            .properties(height=CHART_HEIGHT)
+            .properties(height=_CHART_HEIGHT)
         )
         return chart
 
@@ -226,9 +226,9 @@ def _long_rows(prediction: Prediction) -> list[dict[str, object]]:
     """
     return [
         {
-            GENRE_COLUMN: genre,
-            TIME_COLUMN: round(float(seconds), 1),
-            PROBABILITY_COLUMN: round(float(probability) * PERCENT, 1),
+            _GENRE_COLUMN: genre,
+            _TIME_COLUMN: round(float(seconds), 1),
+            _PROBABILITY_COLUMN: round(float(probability) * _PERCENT, 1),
         }
         for seconds, row in zip(prediction.times, prediction.probabilities, strict=True)
         for genre, probability in zip(prediction.genres, row, strict=True)

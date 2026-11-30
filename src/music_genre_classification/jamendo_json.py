@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import cast
 
-TRUE_TEXT = "true"
+_TRUE_TEXT = "true"
 
 
 def read_text(value: object) -> str | None:
@@ -55,7 +55,7 @@ def read_flag(value: object) -> bool:
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
-        return value.strip().lower() == TRUE_TEXT
+        return value.strip().lower() == _TRUE_TEXT
     return False
 
 

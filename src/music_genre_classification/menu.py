@@ -15,8 +15,8 @@ from rich.table import Table
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-QUIT_CHOICE = 0
-MISSING_MAKE = "`make` was not found on PATH."
+_QUIT_CHOICE = 0
+_MISSING_MAKE = "`make` was not found on PATH."
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,11 +61,11 @@ def render_menu(console: Console, actions: tuple[Action, ...] = ACTIONS) -> None
     table.add_column()
     for number, action in enumerate(actions, start=1):
         table.add_row(str(number), action.label)
-    table.add_row(str(QUIT_CHOICE), "Quit")
+    table.add_row(str(_QUIT_CHOICE), "Quit")
     console.print(table)
 
 
-def ask_choice(count: int) -> int:
+def _ask_choice(count: int) -> int:
     """Ask the user for a menu number.
 
     Args:
@@ -92,7 +92,7 @@ def run_target(target: str) -> int:
     """
     make = shutil.which("make")
     if make is None:
-        raise FileNotFoundError(MISSING_MAKE)
+        raise FileNotFoundError(_MISSING_MAKE)
     try:
         return subprocess.run([make, target], check=False).returncode  # ruff: ignore[subprocess-without-shell-equals-true]
     except KeyboardInterrupt:
@@ -101,7 +101,7 @@ def run_target(target: str) -> int:
 
 def run_menu(
     console: Console,
-    ask: Callable[[int], int] = ask_choice,
+    ask: Callable[[int], int] = _ask_choice,
     run: Callable[[str], int] = run_target,
     actions: tuple[Action, ...] = ACTIONS,
 ) -> None:
@@ -116,7 +116,7 @@ def run_menu(
     while True:
         render_menu(console, actions)
         choice = ask(len(actions))
-        if choice == QUIT_CHOICE:
+        if choice == _QUIT_CHOICE:
             return
         action = actions[choice - 1]
         code = run(action.target)

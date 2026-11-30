@@ -23,60 +23,60 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 API_ROOT = "https://api.jamendo.com/v3.0"
-JAMENDO_HOST = "jamendo.com"
-JAMENDO_HOST_SUFFIX = ".jamendo.com"
+_JAMENDO_HOST = "jamendo.com"
+_JAMENDO_HOST_SUFFIX = ".jamendo.com"
 
-DEFAULT_PAGE_SIZE = 10
-MIN_PAGE_SIZE = 1
-MAX_PAGE_SIZE = 200
-MIN_OFFSET = 0
-MIN_DURATION_SECONDS = 0
+_DEFAULT_PAGE_SIZE = 10
+_MIN_PAGE_SIZE = 1
+_MAX_PAGE_SIZE = 200
+_MIN_OFFSET = 0
+_MIN_DURATION_SECONDS = 0
 MAX_DURATION_SECONDS = 7200
-COVER_IMAGE_SIZE = 200
-LANGUAGE_CODE_LENGTH = 2
+_COVER_IMAGE_SIZE = 200
+_LANGUAGE_CODE_LENGTH = 2
 REQUEST_TIMEOUT_SECONDS = 60.0
-MAX_FILENAME_STEM = 80
+_MAX_FILENAME_STEM = 80
 MAX_RECOMMENDATION_SEEDS = 5
 MAX_ARTIST_FILTER = 50
 
-SUCCESS_STATUS = "success"
-RESPONSE_FORMAT = "json"
-TRACK_TYPES = "single albumtrack"
-FULL_COUNT = "true"
-FEATURED_FLAG = "1"
-INCLUDE_MUSICINFO = "musicinfo"
-TAG_MODE_ALL = "all"
-FILENAME_FALLBACK = "track"
-LIBRARY_ORDER = "updatedate_desc"
-POSITION_ORDER = "track_position"
-PROBE_ORDER = "popularity_total"
-FALLBACK_ALBUM_ORDER = "popularity_total"
-VALUE_SEPARATOR = " "
+_SUCCESS_STATUS = "success"
+_RESPONSE_FORMAT = "json"
+_TRACK_TYPES = "single albumtrack"
+_FULL_COUNT = "true"
+_FEATURED_FLAG = "1"
+_INCLUDE_MUSICINFO = "musicinfo"
+_TAG_MODE_ALL = "all"
+_FILENAME_FALLBACK = "track"
+_LIBRARY_ORDER = "updatedate_desc"
+_POSITION_ORDER = "track_position"
+_PROBE_ORDER = "popularity_total"
+_FALLBACK_ALBUM_ORDER = "popularity_total"
+_VALUE_SEPARATOR = " "
 
-MISSING_CLIENT_ID = "Jamendo client id is missing."
-NOT_LOGGED_IN = "You are not logged in to Jamendo."
-UNSUPPORTED_FORMAT = "Unsupported audio format."
-UNSUPPORTED_ORDER = "Unsupported sort order."
-UNSUPPORTED_FILTER = "Unsupported search filter."
-UNSUPPORTED_ACTION = "Unsupported Jamendo action."
-INVALID_PAGE = "Page size or offset is invalid."
-INVALID_DURATION = "Duration range is invalid."
-INVALID_LANGUAGE = "Lyrics language must be a two-letter code."
-INVALID_ID = "Jamendo ids must be numbers."
-REQUEST_FAILED = "Jamendo request failed."
-INVALID_JSON = "Jamendo returned invalid JSON."
-INVALID_RESPONSE = "Jamendo returned an unexpected response."
-MISSING_USER = "Jamendo did not return the logged-in user."
+_MISSING_CLIENT_ID = "Jamendo client id is missing."
+_NOT_LOGGED_IN = "You are not logged in to Jamendo."
+_UNSUPPORTED_FORMAT = "Unsupported audio format."
+_UNSUPPORTED_ORDER = "Unsupported sort order."
+_UNSUPPORTED_FILTER = "Unsupported search filter."
+_UNSUPPORTED_ACTION = "Unsupported Jamendo action."
+_INVALID_PAGE = "Page size or offset is invalid."
+_INVALID_DURATION = "Duration range is invalid."
+_INVALID_LANGUAGE = "Lyrics language must be a two-letter code."
+_INVALID_ID = "Jamendo ids must be numbers."
+_REQUEST_FAILED = "Jamendo request failed."
+_INVALID_JSON = "Jamendo returned invalid JSON."
+_INVALID_RESPONSE = "Jamendo returned an unexpected response."
+_MISSING_USER = "Jamendo did not return the logged-in user."
 UNREACHABLE = "Could not reach Jamendo."
 UNEXPECTED_HOST = "Refusing a URL that is not on Jamendo."
-WRITE_NOT_ALLOWED = (
+_WRITE_NOT_ALLOWED = (
     "Jamendo refused to let this app change your account: it did not accept the app's "
     "client id for write requests. The app owner should check at devportal.jamendo.com "
     "that this client id has the Read & Write plan, or ask Jamendo (api@jamendo.com)."
 )
 # Jamendo's error code for a client id it does not accept. Write endpoints answer with it
 # before looking at the access token when the client id may not write.
-CLIENT_NOT_AUTHORIZED_CODE = 5
+_CLIENT_NOT_AUTHORIZED_CODE = 5
 
 type TagMode = Literal["all", "any"]
 type VocalInstrumental = Literal["vocal", "instrumental"]
@@ -87,14 +87,14 @@ type AudioFormat = Literal["mp31", "mp32", "ogg", "flac"]
 type TrackRelation = Literal["favorite", "like", "review"]
 type TrackMark = Literal["favorite", "like"]
 
-TAG_MODE_VALUES = frozenset({TAG_MODE_ALL, "any"})
-VOCAL_VALUES = frozenset({"vocal", "instrumental"})
-ACOUSTIC_VALUES = frozenset({"acoustic", "electric"})
-GENDER_VALUES = frozenset({"male", "female"})
-SPEED_VALUES = frozenset({"verylow", "low", "medium", "high", "veryhigh"})
-TRACK_RELATIONS = frozenset({"favorite", "like", "review"})
-TRACK_MARKS = frozenset({"favorite", "like"})
-ORDERS = frozenset(
+_TAG_MODE_VALUES = frozenset({_TAG_MODE_ALL, "any"})
+_VOCAL_VALUES = frozenset({"vocal", "instrumental"})
+_ACOUSTIC_VALUES = frozenset({"acoustic", "electric"})
+_GENDER_VALUES = frozenset({"male", "female"})
+_SPEED_VALUES = frozenset({"verylow", "low", "medium", "high", "veryhigh"})
+_TRACK_RELATIONS = frozenset({"favorite", "like", "review"})
+_TRACK_MARKS = frozenset({"favorite", "like"})
+_ORDERS = frozenset(
     {
         "relevance",
         "popularity_total",
@@ -105,7 +105,7 @@ ORDERS = frozenset(
         "name",
     },
 )
-ALBUM_ORDERS = frozenset(
+_ALBUM_ORDERS = frozenset(
     {
         "popularity_total",
         "popularity_month",
@@ -116,18 +116,18 @@ ALBUM_ORDERS = frozenset(
     },
 )
 # Album sort orders closest to track sort orders, for the album-based fallback search; the
-# other track orders fall back to FALLBACK_ALBUM_ORDER.
-FALLBACK_ALBUM_ORDERS = {"releasedate_desc": "releasedate_desc", "name": "name"}
-TAG_SEPARATORS = frozenset("+ \t")
-UNSAFE_FILENAME_CHARACTERS = frozenset('<>:"/\\|?*')
-AUDIO_FORMAT_DETAILS: dict[str, tuple[str, str]] = {
+# other track orders fall back to _FALLBACK_ALBUM_ORDER.
+_FALLBACK_ALBUM_ORDERS = {"releasedate_desc": "releasedate_desc", "name": "name"}
+_TAG_SEPARATORS = frozenset("+ \t")
+_UNSAFE_FILENAME_CHARACTERS = frozenset('<>:"/\\|?*')
+_AUDIO_FORMAT_DETAILS: dict[str, tuple[str, str]] = {
     "mp31": ("mp3", "audio/mpeg"),
     "mp32": ("mp3", "audio/mpeg"),
     "ogg": ("ogg", "audio/ogg"),
     "flac": ("flac", "audio/flac"),
 }
 # Album tracks leave out what they share with their album; these fill it in (track key: album key).
-ALBUM_TRACK_DEFAULTS = {
+_ALBUM_TRACK_DEFAULTS = {
     "artist_name": "artist_name",
     "artist_id": "artist_id",
     "album_name": "name",
@@ -204,8 +204,8 @@ class PageRequest:
 
     order: str = "relevance"
     audio_format: AudioFormat = "mp32"
-    limit: int = DEFAULT_PAGE_SIZE
-    offset: int = MIN_OFFSET
+    limit: int = _DEFAULT_PAGE_SIZE
+    offset: int = _MIN_OFFSET
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,7 +251,7 @@ class TrackQuery:
         _apply_sound(params, self.sound)
         _apply_span(params, self.span)
         if self.artist_ids:
-            params["artist_id"] = VALUE_SEPARATOR.join(self.artist_ids)
+            params["artist_id"] = _VALUE_SEPARATOR.join(self.artist_ids)
         return params
 
 
@@ -271,8 +271,8 @@ class AlbumQuery:
     name: str = ""
     artist: str = ""
     order: str = "popularity_total"
-    limit: int = DEFAULT_PAGE_SIZE
-    offset: int = MIN_OFFSET
+    limit: int = _DEFAULT_PAGE_SIZE
+    offset: int = _MIN_OFFSET
     artist_ids: tuple[str, ...] = ()
 
     def page_at(self, offset: int) -> AlbumQuery:
@@ -297,17 +297,17 @@ class AlbumQuery:
         """
         params = {
             "client_id": client_id,
-            "format": RESPONSE_FORMAT,
+            "format": _RESPONSE_FORMAT,
             "limit": str(self.limit),
             "offset": str(self.offset),
-            "fullcount": FULL_COUNT,
-            "imagesize": str(COVER_IMAGE_SIZE),
+            "fullcount": _FULL_COUNT,
+            "imagesize": str(_COVER_IMAGE_SIZE),
             "order": self.order,
         }
         _assign(params, "namesearch", self.name)
         _assign(params, "artist_name", self.artist)
         if self.artist_ids:
-            params["artist_id"] = VALUE_SEPARATOR.join(self.artist_ids)
+            params["artist_id"] = _VALUE_SEPARATOR.join(self.artist_ids)
         return params
 
 
@@ -529,7 +529,7 @@ class JamendoClient:
         """
         stripped = client_id.strip()
         if not stripped:
-            raise JamendoError(MISSING_CLIENT_ID)
+            raise JamendoError(_MISSING_CLIENT_ID)
         self._client_id = stripped
         self._http = _new_http() if http is None else http
         self._owns_http = http is None
@@ -593,8 +593,8 @@ class JamendoClient:
             "id": _checked_id(track_id),
             "limit": str(page.limit),
             "offset": str(page.offset),
-            "imagesize": str(COVER_IMAGE_SIZE),
-            "include": INCLUDE_MUSICINFO,
+            "imagesize": str(_COVER_IMAGE_SIZE),
+            "include": _INCLUDE_MUSICINFO,
         }
         headers, results = self._results("tracks/similar", params)
         return _track_page(headers, _parse_all(results, _try_parse_track), page)
@@ -619,7 +619,7 @@ class JamendoClient:
             Up to ``page.limit`` recommended tracks.
         """
         chosen = seeds[:MAX_RECOMMENDATION_SEEDS]
-        request = replace(page, offset=MIN_OFFSET)
+        request = replace(page, offset=_MIN_OFFSET)
         batches = [self.similar_tracks(seed.id, request).tracks for seed in chosen]
         known = exclude | {seed.id for seed in chosen}
         return _interleave(batches, known, page.limit)
@@ -671,7 +671,7 @@ class JamendoClient:
         _headers, results = self._results("playlists/tracks", params)
         return _parse_all(_nested_items(results, "tracks"), _try_parse_track)
 
-    def user_playlists(self, user_id: str, limit: int = MAX_PAGE_SIZE) -> tuple[Playlist, ...]:
+    def user_playlists(self, user_id: str, limit: int = _MAX_PAGE_SIZE) -> tuple[Playlist, ...]:
         """Return the playlists a user made.
 
         Args:
@@ -698,11 +698,11 @@ class JamendoClient:
         Raises:
             JamendoError: If Jamendo does not return a user.
         """
-        params = self._account_params(access_token, MIN_PAGE_SIZE)
+        params = self._account_params(access_token, _MIN_PAGE_SIZE)
         _headers, results = self._results("users", params)
         users = _parse_all(results, _parse_user)
         if not users:
-            raise JamendoError(MISSING_USER)
+            raise JamendoError(_MISSING_USER)
         return users[0]
 
     def user_tracks(
@@ -725,25 +725,25 @@ class JamendoClient:
             JamendoError: If a relation is not supported.
         """
         _validate_page(page)
-        if not all(relation in TRACK_RELATIONS for relation in relations):
-            raise JamendoError(UNSUPPORTED_FILTER)
+        if not all(relation in _TRACK_RELATIONS for relation in relations):
+            raise JamendoError(_UNSUPPORTED_FILTER)
         params = self._account_params(access_token, page.limit)
         params |= _media_params(self._client_id, page.audio_format)
         params |= {
             "offset": str(page.offset),
-            "order": LIBRARY_ORDER,
-            "track_type": TRACK_TYPES,
-            "album_imagesize": str(COVER_IMAGE_SIZE),
+            "order": _LIBRARY_ORDER,
+            "track_type": _TRACK_TYPES,
+            "album_imagesize": str(_COVER_IMAGE_SIZE),
         }
         if relations:
-            params["relation"] = VALUE_SEPARATOR.join(relations)
+            params["relation"] = _VALUE_SEPARATOR.join(relations)
         _headers, results = self._results("users/tracks", params)
         return _parse_all(_nested_items(results, "tracks"), _try_parse_track)
 
     def followed_artists(
         self,
         access_token: str,
-        limit: int = MAX_PAGE_SIZE,
+        limit: int = _MAX_PAGE_SIZE,
     ) -> tuple[Artist, ...]:
         """Return the artists a user is a fan of, most recently followed first.
 
@@ -755,11 +755,11 @@ class JamendoClient:
             The followed artists.
         """
         params = self._account_params(access_token, limit)
-        params["order"] = LIBRARY_ORDER
+        params["order"] = _LIBRARY_ORDER
         _headers, results = self._results("users/artists", params)
         return _parse_all(_nested_items(results, "artists"), _parse_artist)
 
-    def saved_albums(self, access_token: str, limit: int = MAX_PAGE_SIZE) -> tuple[Album, ...]:
+    def saved_albums(self, access_token: str, limit: int = _MAX_PAGE_SIZE) -> tuple[Album, ...]:
         """Return the albums a user added to "my albums", most recently added first.
 
         Args:
@@ -770,7 +770,7 @@ class JamendoClient:
             The saved albums.
         """
         params = self._account_params(access_token, limit)
-        params |= {"order": LIBRARY_ORDER, "album_imagesize": str(COVER_IMAGE_SIZE)}
+        params |= {"order": _LIBRARY_ORDER, "album_imagesize": str(_COVER_IMAGE_SIZE)}
         _headers, results = self._results("users/albums", params)
         return _parse_all(_nested_items(results, "albums"), _parse_album)
 
@@ -785,8 +785,8 @@ class JamendoClient:
         Raises:
             JamendoError: If the mark is not supported.
         """
-        if mark not in TRACK_MARKS:
-            raise JamendoError(UNSUPPORTED_ACTION)
+        if mark not in _TRACK_MARKS:
+            raise JamendoError(_UNSUPPORTED_ACTION)
         self._write(f"setuser/{mark}", access_token, {"track_id": _checked_id(track_id)})
 
     def follow_artist(self, access_token: str, artist_id: str) -> None:
@@ -826,9 +826,9 @@ class JamendoClient:
         """
         params = {
             "client_id": self._client_id,
-            "format": RESPONSE_FORMAT,
-            "limit": str(MIN_PAGE_SIZE),
-            "order": PROBE_ORDER,
+            "format": _RESPONSE_FORMAT,
+            "limit": str(_MIN_PAGE_SIZE),
+            "order": _PROBE_ORDER,
         }
         _headers, results = self._results("tracks", params)
         return bool(results)
@@ -876,9 +876,9 @@ class JamendoClient:
             return ()
         params = _media_params(self._client_id, query.page.audio_format)
         params |= {
-            "id": VALUE_SEPARATOR.join(_checked_id(album.id) for album in albums),
-            "order": POSITION_ORDER,
-            "imagesize": str(COVER_IMAGE_SIZE),
+            "id": _VALUE_SEPARATOR.join(_checked_id(album.id) for album in albums),
+            "order": _POSITION_ORDER,
+            "imagesize": str(_COVER_IMAGE_SIZE),
             "limit": str(len(albums)),
         }
         _headers, results = self._results("albums/tracks", params)
@@ -904,13 +904,13 @@ class JamendoClient:
         Raises:
             JamendoError: If the audio format is not supported.
         """
-        if audio_format not in AUDIO_FORMAT_DETAILS:
-            raise JamendoError(UNSUPPORTED_FORMAT)
+        if audio_format not in _AUDIO_FORMAT_DETAILS:
+            raise JamendoError(_UNSUPPORTED_FORMAT)
         params = _media_params(self._client_id, audio_format)
         params |= {
             "id": _checked_id(listing_id),
-            "order": POSITION_ORDER,
-            "imagesize": str(COVER_IMAGE_SIZE),
+            "order": _POSITION_ORDER,
+            "imagesize": str(_COVER_IMAGE_SIZE),
         }
         return params
 
@@ -927,9 +927,9 @@ class JamendoClient:
         Raises:
             JamendoError: If the token is blank or the limit is out of range.
         """
-        if not MIN_PAGE_SIZE <= limit <= MAX_PAGE_SIZE:
-            raise JamendoError(INVALID_PAGE)
-        params = {"client_id": self._client_id, "format": RESPONSE_FORMAT, "limit": str(limit)}
+        if not _MIN_PAGE_SIZE <= limit <= _MAX_PAGE_SIZE:
+            raise JamendoError(_INVALID_PAGE)
+        params = {"client_id": self._client_id, "format": _RESPONSE_FORMAT, "limit": str(limit)}
         if access_token is not None:
             params["access_token"] = _checked_token(access_token)
         return params
@@ -966,16 +966,16 @@ class JamendoClient:
         """
         data = {
             "client_id": self._client_id,
-            "format": RESPONSE_FORMAT,
+            "format": _RESPONSE_FORMAT,
             "access_token": _checked_token(access_token),
             **fields,
         }
         payload = _decode(self._send("POST", self._url(path), data=data))
         headers = _as_dict(payload.get("headers"))
-        if headers.get("status") != SUCCESS_STATUS and (
-            read_int(headers.get("code")) == CLIENT_NOT_AUTHORIZED_CODE
+        if headers.get("status") != _SUCCESS_STATUS and (
+            read_int(headers.get("code")) == _CLIENT_NOT_AUTHORIZED_CODE
         ):
-            raise JamendoError(WRITE_NOT_ALLOWED)
+            raise JamendoError(_WRITE_NOT_ALLOWED)
         _raise_for_status(headers)
 
     def _url(self, path: str) -> str:
@@ -1123,7 +1123,7 @@ def is_jamendo_media_url(url: str) -> bool:
     if parsed.scheme != "https" or host is None:
         return False
     normalized = host.lower().rstrip(".")
-    return normalized == JAMENDO_HOST or normalized.endswith(JAMENDO_HOST_SUFFIX)
+    return normalized == _JAMENDO_HOST or normalized.endswith(_JAMENDO_HOST_SUFFIX)
 
 
 def _new_http() -> httpx.Client:
@@ -1147,7 +1147,7 @@ def _media_params(client_id: str, audio_format: str) -> dict[str, str]:
     """
     return {
         "client_id": client_id,
-        "format": RESPONSE_FORMAT,
+        "format": _RESPONSE_FORMAT,
         "audioformat": audio_format,
         "audiodlformat": audio_format,
     }
@@ -1167,11 +1167,11 @@ def _page_params(client_id: str, page: PageRequest) -> dict[str, str]:
     params |= {
         "limit": str(page.limit),
         "offset": str(page.offset),
-        "fullcount": FULL_COUNT,
-        "imagesize": str(COVER_IMAGE_SIZE),
-        "include": INCLUDE_MUSICINFO,
+        "fullcount": _FULL_COUNT,
+        "imagesize": str(_COVER_IMAGE_SIZE),
+        "include": _INCLUDE_MUSICINFO,
         "order": page.order,
-        "type": TRACK_TYPES,
+        "type": _TRACK_TYPES,
     }
     return params
 
@@ -1186,7 +1186,7 @@ def _apply_text(params: dict[str, str], filters: TextFilters) -> None:
     _assign(params, "search", filters.text)
     _assign(params, "artist_name", filters.artist)
     _assign(params, "lang", _language(filters.language))
-    key = "tags" if filters.tag_mode == TAG_MODE_ALL else "fuzzytags"
+    key = "tags" if filters.tag_mode == _TAG_MODE_ALL else "fuzzytags"
     _assign_joined(params, key, filters.tags)
 
 
@@ -1211,7 +1211,7 @@ def _apply_span(params: dict[str, str], filters: RangeFilters) -> None:
         filters: Range filters to apply.
     """
     if filters.featured:
-        params["featured"] = FEATURED_FLAG
+        params["featured"] = _FEATURED_FLAG
     duration = _duration_between(filters.duration_min, filters.duration_max)
     if duration is not None:
         params["durationbetween"] = duration
@@ -1257,7 +1257,7 @@ def _duration_between(minimum: int | None, maximum: int | None) -> str | None:
     """
     if minimum is None and maximum is None:
         return None
-    start = MIN_DURATION_SECONDS if minimum is None else minimum
+    start = _MIN_DURATION_SECONDS if minimum is None else minimum
     end = MAX_DURATION_SECONDS if maximum is None else maximum
     return f"{start}_{end}"
 
@@ -1293,7 +1293,7 @@ def _checked_id(value: str) -> str:
     """
     stripped = value.strip()
     if not (stripped.isascii() and stripped.isdigit()):
-        raise JamendoError(INVALID_ID)
+        raise JamendoError(_INVALID_ID)
     return stripped
 
 
@@ -1311,7 +1311,7 @@ def _checked_token(access_token: str) -> str:
     """
     stripped = access_token.strip()
     if not stripped:
-        raise JamendoError(NOT_LOGGED_IN)
+        raise JamendoError(_NOT_LOGGED_IN)
     return stripped
 
 
@@ -1339,9 +1339,9 @@ def _validate_page(page: PageRequest) -> None:
         JamendoError: If the window or the format is invalid.
     """
     if not _page_ok(page.limit, page.offset):
-        raise JamendoError(INVALID_PAGE)
-    if page.audio_format not in AUDIO_FORMAT_DETAILS:
-        raise JamendoError(UNSUPPORTED_FORMAT)
+        raise JamendoError(_INVALID_PAGE)
+    if page.audio_format not in _AUDIO_FORMAT_DETAILS:
+        raise JamendoError(_UNSUPPORTED_FORMAT)
 
 
 def _fallback_album_queries(query: TrackQuery) -> tuple[AlbumQuery, ...]:
@@ -1357,7 +1357,7 @@ def _fallback_album_queries(query: TrackQuery) -> tuple[AlbumQuery, ...]:
     by_name = AlbumQuery(
         name=query.text.text,
         artist=query.text.artist,
-        order=FALLBACK_ALBUM_ORDERS.get(query.page.order, FALLBACK_ALBUM_ORDER),
+        order=_FALLBACK_ALBUM_ORDERS.get(query.page.order, _FALLBACK_ALBUM_ORDER),
         limit=query.page.limit,
         offset=query.page.offset,
         artist_ids=query.artist_ids,
@@ -1413,11 +1413,11 @@ def _validate_album_query(query: AlbumQuery) -> None:
         JamendoError: If the window or the sort order is invalid.
     """
     if not _page_ok(query.limit, query.offset):
-        raise JamendoError(INVALID_PAGE)
-    if query.order not in ALBUM_ORDERS:
-        raise JamendoError(UNSUPPORTED_ORDER)
+        raise JamendoError(_INVALID_PAGE)
+    if query.order not in _ALBUM_ORDERS:
+        raise JamendoError(_UNSUPPORTED_ORDER)
     if not _artist_ids_ok(query.artist_ids):
-        raise JamendoError(INVALID_ID)
+        raise JamendoError(_INVALID_ID)
 
 
 def _validation_error(query: TrackQuery) -> str | None:
@@ -1432,18 +1432,18 @@ def _validation_error(query: TrackQuery) -> str | None:
     page = query.page
     language = _language(query.text.language)
     checks = (
-        (_page_ok(page.limit, page.offset), INVALID_PAGE),
-        (page.audio_format in AUDIO_FORMAT_DETAILS, UNSUPPORTED_FORMAT),
-        (page.order in ORDERS, UNSUPPORTED_ORDER),
-        (query.text.tag_mode in TAG_MODE_VALUES, UNSUPPORTED_FILTER),
-        (_known(query.sound.vocal_instrumental, VOCAL_VALUES), UNSUPPORTED_FILTER),
-        (_known(query.sound.acoustic_electric, ACOUSTIC_VALUES), UNSUPPORTED_FILTER),
-        (_known(query.sound.gender, GENDER_VALUES), UNSUPPORTED_FILTER),
-        (_all_known(query.sound.speeds, SPEED_VALUES), UNSUPPORTED_FILTER),
-        (_tags_ok(query.text.tags), UNSUPPORTED_FILTER),
-        (_artist_ids_ok(query.artist_ids), INVALID_ID),
-        (_language_ok(language), INVALID_LANGUAGE),
-        (_duration_ok(query.span.duration_min, query.span.duration_max), INVALID_DURATION),
+        (_page_ok(page.limit, page.offset), _INVALID_PAGE),
+        (page.audio_format in _AUDIO_FORMAT_DETAILS, _UNSUPPORTED_FORMAT),
+        (page.order in _ORDERS, _UNSUPPORTED_ORDER),
+        (query.text.tag_mode in _TAG_MODE_VALUES, _UNSUPPORTED_FILTER),
+        (_known(query.sound.vocal_instrumental, _VOCAL_VALUES), _UNSUPPORTED_FILTER),
+        (_known(query.sound.acoustic_electric, _ACOUSTIC_VALUES), _UNSUPPORTED_FILTER),
+        (_known(query.sound.gender, _GENDER_VALUES), _UNSUPPORTED_FILTER),
+        (_all_known(query.sound.speeds, _SPEED_VALUES), _UNSUPPORTED_FILTER),
+        (_tags_ok(query.text.tags), _UNSUPPORTED_FILTER),
+        (_artist_ids_ok(query.artist_ids), _INVALID_ID),
+        (_language_ok(language), _INVALID_LANGUAGE),
+        (_duration_ok(query.span.duration_min, query.span.duration_max), _INVALID_DURATION),
     )
     for passed, message in checks:
         if not passed:
@@ -1461,7 +1461,7 @@ def _page_ok(limit: int, offset: int) -> bool:
     Returns:
         True when the limit is within bounds and the offset is not negative.
     """
-    return MIN_PAGE_SIZE <= limit <= MAX_PAGE_SIZE and offset >= MIN_OFFSET
+    return _MIN_PAGE_SIZE <= limit <= _MAX_PAGE_SIZE and offset >= _MIN_OFFSET
 
 
 def _known(value: str | None, allowed: frozenset[str]) -> bool:
@@ -1528,7 +1528,7 @@ def _tag_ok(tag: str) -> bool:
     stripped = tag.strip()
     if not stripped:
         return False
-    return all(character not in TAG_SEPARATORS for character in stripped)
+    return all(character not in _TAG_SEPARATORS for character in stripped)
 
 
 def _language_ok(value: str | None) -> bool:
@@ -1542,7 +1542,7 @@ def _language_ok(value: str | None) -> bool:
     """
     if value is None:
         return True
-    return len(value) == LANGUAGE_CODE_LENGTH and value.isalpha() and value.isascii()
+    return len(value) == _LANGUAGE_CODE_LENGTH and value.isalpha() and value.isascii()
 
 
 def _duration_ok(minimum: int | None, maximum: int | None) -> bool:
@@ -1555,9 +1555,9 @@ def _duration_ok(minimum: int | None, maximum: int | None) -> bool:
     Returns:
         True when both bounds are in range and the minimum does not exceed the maximum.
     """
-    if minimum is not None and minimum < MIN_DURATION_SECONDS:
+    if minimum is not None and minimum < _MIN_DURATION_SECONDS:
         return False
-    if maximum is not None and (maximum < MIN_DURATION_SECONDS or maximum > MAX_DURATION_SECONDS):
+    if maximum is not None and (maximum < _MIN_DURATION_SECONDS or maximum > MAX_DURATION_SECONDS):
         return False
     return minimum is None or maximum is None or minimum <= maximum
 
@@ -1577,7 +1577,7 @@ def _decode(body: bytes) -> dict[str, object]:
     try:
         payload = json.loads(body)
     except ValueError as exc:
-        raise JamendoError(INVALID_JSON) from exc
+        raise JamendoError(_INVALID_JSON) from exc
     return _as_dict(payload)
 
 
@@ -1629,7 +1629,7 @@ def _raise_for_status(headers: Mapping[str, object]) -> None:
     Raises:
         JamendoError: If the status is not a success.
     """
-    if headers.get("status") == SUCCESS_STATUS:
+    if headers.get("status") == _SUCCESS_STATUS:
         return
     raise JamendoError(_error_message(headers))
 
@@ -1644,7 +1644,7 @@ def _error_message(headers: Mapping[str, object]) -> str:
         The API's message, or a generic one when it has none.
     """
     message = read_text(headers.get("error_message"))
-    return message or REQUEST_FAILED
+    return message or _REQUEST_FAILED
 
 
 def _total(headers: Mapping[str, object], fallback: int) -> int:
@@ -1658,7 +1658,7 @@ def _total(headers: Mapping[str, object], fallback: int) -> int:
         The number of results matching the whole search.
     """
     parsed = read_int(headers.get("results_fullcount"))
-    if parsed is None or parsed < MIN_OFFSET:
+    if parsed is None or parsed < _MIN_OFFSET:
         return fallback
     return parsed
 
@@ -1716,7 +1716,7 @@ def _album_tracks(results: list[object]) -> tuple[Track, ...]:
         album = read_object(result)
         if album is None:
             continue
-        defaults = {key: album.get(source) for key, source in ALBUM_TRACK_DEFAULTS.items()}
+        defaults = {key: album.get(source) for key, source in _ALBUM_TRACK_DEFAULTS.items()}
         for item in read_list(album.get("tracks")) or []:
             track = _try_parse_track(item, defaults)
             if track is not None:
@@ -1802,7 +1802,7 @@ def _track_from(
         name=name,
         artist_name=artist_name,
         album_name=_optional_text(raw.get("album_name")),
-        duration=MIN_DURATION_SECONDS if duration is None else duration,
+        duration=_MIN_DURATION_SECONDS if duration is None else duration,
         audio_url=audio_url,
         download_url=_jamendo_url(raw.get("audiodownload")) or "",
         download_allowed=read_flag(raw.get("audiodownload_allowed")),
@@ -1989,7 +1989,7 @@ def _as_dict(value: object) -> dict[str, object]:
     """
     parsed = read_object(value)
     if parsed is None:
-        raise JamendoError(INVALID_RESPONSE)
+        raise JamendoError(_INVALID_RESPONSE)
     return parsed
 
 
@@ -2007,7 +2007,7 @@ def _as_list(value: object) -> list[object]:
     """
     parsed = read_list(value)
     if parsed is None:
-        raise JamendoError(INVALID_RESPONSE)
+        raise JamendoError(_INVALID_RESPONSE)
     return parsed
 
 
@@ -2024,9 +2024,9 @@ def _audio_details(audio_format: str) -> tuple[str, str]:
         JamendoError: If the format is not supported.
     """
     try:
-        return AUDIO_FORMAT_DETAILS[audio_format]
+        return _AUDIO_FORMAT_DETAILS[audio_format]
     except KeyError as exc:
-        raise JamendoError(UNSUPPORTED_FORMAT) from exc
+        raise JamendoError(_UNSUPPORTED_FORMAT) from exc
 
 
 def _filename_stem(track: Track) -> str:
@@ -2043,7 +2043,7 @@ def _filename_stem(track: Track) -> str:
     if stem:
         return stem
     fallback = _sanitize_filename(track.id)
-    return fallback or FILENAME_FALLBACK
+    return fallback or _FILENAME_FALLBACK
 
 
 def _sanitize_filename(value: str) -> str:
@@ -2058,7 +2058,7 @@ def _sanitize_filename(value: str) -> str:
     cleaned = "".join(
         character if _filename_character_ok(character) else "_" for character in value
     )
-    return " ".join(cleaned.split()).strip(" .")[:MAX_FILENAME_STEM].strip(" .")
+    return " ".join(cleaned.split()).strip(" .")[:_MAX_FILENAME_STEM].strip(" .")
 
 
 def _filename_character_ok(character: str) -> bool:
@@ -2070,4 +2070,4 @@ def _filename_character_ok(character: str) -> bool:
     Returns:
         True when the character is printable and not on the unsafe list.
     """
-    return character.isprintable() and character not in UNSAFE_FILENAME_CHARACTERS
+    return character.isprintable() and character not in _UNSAFE_FILENAME_CHARACTERS

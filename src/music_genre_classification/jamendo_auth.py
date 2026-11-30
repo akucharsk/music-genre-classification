@@ -37,26 +37,26 @@ from music_genre_classification.jamendo_json import read_int, read_object, read_
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-AUTHORIZE_URL = f"{API_ROOT}/oauth/authorize"
-GRANT_URL = f"{API_ROOT}/oauth/grant"
-SCOPE = "music"
-RESPONSE_TYPE = "code"
-AUTHORIZATION_GRANT = "authorization_code"
-REFRESH_GRANT = "refresh_token"
+_AUTHORIZE_URL = f"{API_ROOT}/oauth/authorize"
+_GRANT_URL = f"{API_ROOT}/oauth/grant"
+_SCOPE = "music"
+_RESPONSE_TYPE = "code"
+_AUTHORIZATION_GRANT = "authorization_code"
+_REFRESH_GRANT = "refresh_token"
 STATE_MAX_AGE_SECONDS = 600
-STATE_NONCE_BYTES = 16
-STATE_SEPARATOR = "."
-STATE_PARTS = 3
-STATE_CONTEXT = b"music-genre-classification/jamendo-oauth-state"
-REFRESH_MARGIN_SECONDS = 60
-DEFAULT_TOKEN_LIFETIME_SECONDS = 7200
+_STATE_NONCE_BYTES = 16
+_STATE_SEPARATOR = "."
+_STATE_PARTS = 3
+_STATE_CONTEXT = b"music-genre-classification/jamendo-oauth-state"
+_REFRESH_MARGIN_SECONDS = 60
+_DEFAULT_TOKEN_LIFETIME_SECONDS = 7200
 LOGIN_LIFETIME_SECONDS = 30 * 24 * 60 * 60
-LOGIN_ID_BYTES = 32
-LOGIN_ID_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+_LOGIN_ID_BYTES = 32
+_LOGIN_ID_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
-LOGIN_FAILED = "Jamendo login failed."
-NO_CLIENT_CREDENTIALS = "Jamendo client secret is missing."
-MISSING_CODE = "Jamendo did not send an authorization code."
+_LOGIN_FAILED = "Jamendo login failed."
+_NO_CLIENT_CREDENTIALS = "Jamendo client secret is missing."
+_MISSING_CODE = "Jamendo did not send an authorization code."
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +100,7 @@ class AccessToken:
         Returns:
             True when less than a minute of validity is left.
         """
-        return now >= self.expires_at - REFRESH_MARGIN_SECONDS
+        return now >= self.expires_at - _REFRESH_MARGIN_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +139,7 @@ class LoginStore:
         Returns:
             The login id to hand to the browser.
         """
-        login_id = secrets.token_urlsafe(LOGIN_ID_BYTES)
+        login_id = secrets.token_urlsafe(_LOGIN_ID_BYTES)
         with self._lock:
             self._entries = {key: entry for key, entry in self._entries.items() if entry[1] > now}
             self._entries[_login_key(login_id)] = (account, now + LOGIN_LIFETIME_SECONDS)
@@ -200,7 +200,7 @@ def is_login_id(value: str) -> bool:
     Returns:
         True when the value could be a login id.
     """
-    return 0 < len(value) <= 2 * LOGIN_ID_BYTES and set(value) <= LOGIN_ID_ALPHABET
+    return 0 < len(value) <= 2 * _LOGIN_ID_BYTES and set(value) <= _LOGIN_ID_ALPHABET
 
 
 def authorize_url(settings: OAuthSettings, state: str) -> str:
@@ -215,13 +215,13 @@ def authorize_url(settings: OAuthSettings, state: str) -> str:
     """
     params = {
         "client_id": settings.client_id,
-        "response_type": RESPONSE_TYPE,
-        "scope": SCOPE,
+        "response_type": _RESPONSE_TYPE,
+        "scope": _SCOPE,
         "state": state,
     }
     if settings.redirect_uri:
         params["redirect_uri"] = settings.redirect_uri
-    return f"{AUTHORIZE_URL}?{urlencode(params)}"
+    return f"{_AUTHORIZE_URL}?{urlencode(params)}"
 
 
 def new_state(secret: str, now: float) -> str:
@@ -234,8 +234,8 @@ def new_state(secret: str, now: float) -> str:
     Returns:
         The creation time, a random nonce, and their signature.
     """
-    payload = STATE_SEPARATOR.join((str(int(now)), secrets.token_urlsafe(STATE_NONCE_BYTES)))
-    return STATE_SEPARATOR.join((payload, _signature(secret, payload)))
+    payload = _STATE_SEPARATOR.join((str(int(now)), secrets.token_urlsafe(_STATE_NONCE_BYTES)))
+    return _STATE_SEPARATOR.join((payload, _signature(secret, payload)))
 
 
 def state_is_valid(secret: str, state: str, now: float) -> bool:
@@ -249,11 +249,11 @@ def state_is_valid(secret: str, state: str, now: float) -> bool:
     Returns:
         True when the signature matches and the state is not too old.
     """
-    parts = state.split(STATE_SEPARATOR)
-    if len(parts) != STATE_PARTS or not parts[0].isdigit():
+    parts = state.split(_STATE_SEPARATOR)
+    if len(parts) != _STATE_PARTS or not parts[0].isdigit():
         return False
     issued, nonce, signature = parts
-    expected = _signature(secret, STATE_SEPARATOR.join((issued, nonce)))
+    expected = _signature(secret, _STATE_SEPARATOR.join((issued, nonce)))
     if not hmac.compare_digest(expected, signature):
         return False
     return 0 <= now - int(issued) <= STATE_MAX_AGE_SECONDS
@@ -267,7 +267,7 @@ class JamendoOAuth:
         settings: OAuthSettings,
         *,
         http: httpx.Client | None = None,
-        grant_url: str = GRANT_URL,
+        grant_url: str = _GRANT_URL,
     ) -> None:
         """Open a client for the given application credentials.
 
@@ -280,7 +280,7 @@ class JamendoOAuth:
             JamendoError: If the client secret is blank.
         """
         if not settings.client_secret.strip():
-            raise JamendoError(NO_CLIENT_CREDENTIALS)
+            raise JamendoError(_NO_CLIENT_CREDENTIALS)
         self._settings = settings
         self._http = httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) if http is None else http
         self._owns_http = http is None
@@ -322,8 +322,8 @@ class JamendoOAuth:
         """
         stripped = code.strip()
         if not stripped:
-            raise JamendoError(MISSING_CODE)
-        fields = {"grant_type": AUTHORIZATION_GRANT, "code": stripped}
+            raise JamendoError(_MISSING_CODE)
+        fields = {"grant_type": _AUTHORIZATION_GRANT, "code": stripped}
         if self._settings.redirect_uri:
             fields["redirect_uri"] = self._settings.redirect_uri
         return _parse_token(self._grant(fields), now, previous_refresh="")
@@ -342,8 +342,8 @@ class JamendoOAuth:
             JamendoError: If there is no refresh token.
         """
         if not token.refresh_token:
-            raise JamendoError(LOGIN_FAILED)
-        fields = {"grant_type": REFRESH_GRANT, "refresh_token": token.refresh_token}
+            raise JamendoError(_LOGIN_FAILED)
+        fields = {"grant_type": _REFRESH_GRANT, "refresh_token": token.refresh_token}
         return _parse_token(self._grant(fields), now, previous_refresh=token.refresh_token)
 
     def _grant(self, fields: Mapping[str, str]) -> dict[str, object] | None:
@@ -399,7 +399,7 @@ def _signature(secret: str, payload: str) -> str:
     Returns:
         The hex HMAC-SHA256 of the payload under a key derived from the secret.
     """
-    key = hashlib.sha256(STATE_CONTEXT + secret.encode()).digest()
+    key = hashlib.sha256(_STATE_CONTEXT + secret.encode()).digest()
     return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
 
 
@@ -444,7 +444,7 @@ def _parse_token(
     return AccessToken(
         access_token=access,
         refresh_token=read_text(payload.get("refresh_token")) or previous_refresh,
-        expires_at=now + (DEFAULT_TOKEN_LIFETIME_SECONDS if lifetime is None else lifetime),
+        expires_at=now + (_DEFAULT_TOKEN_LIFETIME_SECONDS if lifetime is None else lifetime),
         scope=read_text(payload.get("scope")) or "",
     )
 
@@ -459,11 +459,11 @@ def _failure(payload: Mapping[str, object] | None) -> str:
         The generic login failure message with Jamendo's explanation when it gave one.
     """
     if payload is None:
-        return LOGIN_FAILED
+        return _LOGIN_FAILED
     headers = read_object(payload.get("headers")) or {}
     reason = (
         read_text(payload.get("error_description"))
         or read_text(payload.get("error"))
         or read_text(headers.get("error_message"))
     )
-    return LOGIN_FAILED if reason is None else f"{LOGIN_FAILED} {reason}"
+    return _LOGIN_FAILED if reason is None else f"{_LOGIN_FAILED} {reason}"

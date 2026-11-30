@@ -8,24 +8,24 @@ import streamlit as st
 from music_genre_classification.analysis_view import ANALYZE_LABEL, render_analysis
 from music_genre_classification.jamendo import TrackAudio
 
-AUDIO_EXTENSIONS = ("wav", "mp3", "ogg", "flac", "m4a", "aac")
-UPLOAD_INTRO = (
+_AUDIO_EXTENSIONS = ("wav", "mp3", "ogg", "flac", "m4a", "aac")
+_UPLOAD_INTRO = (
     "Upload an audio file to classify its genre, or send a track here from a Jamendo tab."
 )
 UPLOAD_TAB = "Upload"
 TABS_KEY = "main-tabs"
-UPLOAD_KEY = "upload"
-UPLOAD_GENERATION_KEY = "upload_generation"
-SENT_TRACK_KEY = "sent_track"
-ANALYZED_KEY = "analyzed"
+_UPLOAD_KEY = "upload"
+_UPLOAD_GENERATION_KEY = "upload_generation"
+_SENT_TRACK_KEY = "sent_track"
+_ANALYZED_KEY = "analyzed"
 
 
 def render_upload() -> None:
     """Show the local audio file picker, then the uploaded file or the track sent from Jamendo."""
-    st.write(UPLOAD_INTRO)
+    st.write(_UPLOAD_INTRO)
     audio_file = st.file_uploader(
         "Audio file",
-        type=AUDIO_EXTENSIONS,
+        type=_AUDIO_EXTENSIONS,
         help="Accepted formats: WAV, MP3, OGG, FLAC, M4A, and AAC.",
         key=_uploader_key(),
         on_change=_take_new_upload,
@@ -43,7 +43,7 @@ def sent_track() -> TrackAudio | None:
     Returns:
         The track and its audio, or None when the Upload tab holds an uploaded file or nothing.
     """
-    sent = st.session_state.get(SENT_TRACK_KEY)
+    sent = st.session_state.get(_SENT_TRACK_KEY)
     return sent if isinstance(sent, TrackAudio) else None
 
 
@@ -53,9 +53,9 @@ def load_sent_track(sent: TrackAudio) -> None:
     Args:
         sent: The track and its audio.
     """
-    st.session_state[SENT_TRACK_KEY] = sent
-    st.session_state[UPLOAD_GENERATION_KEY] = st.session_state.get(UPLOAD_GENERATION_KEY, 0) + 1
-    st.session_state.pop(ANALYZED_KEY, None)
+    st.session_state[_SENT_TRACK_KEY] = sent
+    st.session_state[_UPLOAD_GENERATION_KEY] = st.session_state.get(_UPLOAD_GENERATION_KEY, 0) + 1
+    st.session_state.pop(_ANALYZED_KEY, None)
 
 
 def open_upload_tab() -> None:
@@ -78,8 +78,8 @@ def _render_loaded_audio(audio: bytes, mime: str, name: str, tags: tuple[str, ..
     st.audio(audio, format=mime)
     st.caption(name)
     if st.button(ANALYZE_LABEL, key="analyze-upload"):
-        st.session_state[ANALYZED_KEY] = True
-    if st.session_state.get(ANALYZED_KEY):
+        st.session_state[_ANALYZED_KEY] = True
+    if st.session_state.get(_ANALYZED_KEY):
         render_analysis(audio, "upload", tags)
 
 
@@ -91,10 +91,10 @@ def _uploader_key() -> str:
     Returns:
         The widget key of the file picker.
     """
-    return f"{UPLOAD_KEY}-{st.session_state.get(UPLOAD_GENERATION_KEY, 0)}"
+    return f"{_UPLOAD_KEY}-{st.session_state.get(_UPLOAD_GENERATION_KEY, 0)}"
 
 
 def _take_new_upload() -> None:
     """Let a newly picked file replace the Jamendo track and the analysis in the Upload tab."""
-    st.session_state.pop(SENT_TRACK_KEY, None)
-    st.session_state.pop(ANALYZED_KEY, None)
+    st.session_state.pop(_SENT_TRACK_KEY, None)
+    st.session_state.pop(_ANALYZED_KEY, None)

@@ -17,11 +17,11 @@ if TYPE_CHECKING:
     from music_genre_classification.charts import PredictionChart
     from music_genre_classification.prediction import Prediction
 
-TOP_COUNT = 3
+_TOP_COUNT = 3
 MFCC_ROW_HEIGHT = 12
 MFCC_MAX_COLUMNS = 600
-MFCC_CLIP = 2.0
-STD_EPSILON = 1e-9
+_MFCC_CLIP = 2.0
+_STD_EPSILON = 1e-9
 
 
 def render_prediction(prediction: Prediction, tags: tuple[str, ...] = (), key: str = "") -> None:
@@ -85,7 +85,7 @@ def _render_summary(prediction: Prediction, tags: tuple[str, ...]) -> None:
         prediction: Per-segment probabilities of the track.
         tags: Genre tags the track's source gives for it.
     """
-    top = prediction.top(TOP_COUNT)
+    top = prediction.top(_TOP_COUNT)
     genre, share = top[0]
     st.metric("Predicted genre", genre.capitalize(), f"{share:.0%} of segments", delta_color="off")
     st.caption("Runner-up: " + ", ".join(f"{name} ({value:.0%})" for name, value in top[1:]))
@@ -114,9 +114,9 @@ def mfcc_image(segments: list[list[list[float]]]) -> NDArray[np.float64]:
     """
     matrix = np.concatenate([np.asarray(segment) for segment in segments]).T
     standardized = (matrix - matrix.mean(axis=1, keepdims=True)) / (
-        matrix.std(axis=1, keepdims=True) + STD_EPSILON
+        matrix.std(axis=1, keepdims=True) + _STD_EPSILON
     )
-    scaled = (np.clip(standardized, -MFCC_CLIP, MFCC_CLIP) + MFCC_CLIP) / (2 * MFCC_CLIP)
+    scaled = (np.clip(standardized, -_MFCC_CLIP, _MFCC_CLIP) + _MFCC_CLIP) / (2 * _MFCC_CLIP)
     factor = -(-scaled.shape[1] // MFCC_MAX_COLUMNS)
     usable = scaled.shape[1] - scaled.shape[1] % factor
     pooled = scaled[:, :usable].reshape(scaled.shape[0], -1, factor).mean(axis=2)

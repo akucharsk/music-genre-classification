@@ -19,15 +19,15 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
-DEFAULT_DATASET_DIR = Path("data/genres_original")
+_DEFAULT_DATASET_DIR = Path("data/genres_original")
 DEFAULT_OUTPUT_PATH = Path("data/data.json")
-AUDIO_PATTERN = "*.wav"
+_AUDIO_PATTERN = "*.wav"
 
 SAMPLE_RATE = 22050
-TRACK_DURATION_SECONDS = 30
-SAMPLES_PER_TRACK = SAMPLE_RATE * TRACK_DURATION_SECONDS
+_TRACK_DURATION_SECONDS = 30
+SAMPLES_PER_TRACK = SAMPLE_RATE * _TRACK_DURATION_SECONDS
 
 
 class DatasetError(Exception):
@@ -149,7 +149,7 @@ def split_windows(
         yield signal[start : start + size]
 
 
-def segment_mfcc(segment: NDArray[np.floating], config: MfccConfig) -> list[list[float]]:
+def _segment_mfcc(segment: NDArray[np.floating], config: MfccConfig) -> list[list[float]]:
     """Compute the MFCC matrix of one segment.
 
     Args:
@@ -169,7 +169,7 @@ def segment_mfcc(segment: NDArray[np.floating], config: MfccConfig) -> list[list
     return mfcc.T.tolist()  # type: ignore[no-any-return]
 
 
-def extract_track(path: Path, config: MfccConfig) -> list[list[list[float]]]:
+def _extract_track(path: Path, config: MfccConfig) -> list[list[list[float]]]:
     """Extract MFCC matrices for every full segment of one audio file.
 
     Args:
@@ -180,7 +180,7 @@ def extract_track(path: Path, config: MfccConfig) -> list[list[list[float]]]:
         One MFCC matrix per segment with the expected number of frames.
     """
     signal, _ = librosa.load(path, sr=SAMPLE_RATE)
-    matrices = (segment_mfcc(segment, config) for segment in split_segments(signal, config))
+    matrices = (_segment_mfcc(segment, config) for segment in split_segments(signal, config))
     return [matrix for matrix in matrices if len(matrix) == config.frames_per_segment]
 
 
@@ -209,7 +209,7 @@ def extract_audio_mfcc(
     except Exception as error:
         msg = "Could not decode the audio."
         raise AudioError(msg) from error
-    return [segment_mfcc(window, config) for window in split_windows(signal, config)]
+    return [_segment_mfcc(window, config) for window in split_windows(signal, config)]
 
 
 def build_dataset(dataset_dir: Path, config: MfccConfig) -> MfccData:
@@ -228,12 +228,12 @@ def build_dataset(dataset_dir: Path, config: MfccConfig) -> MfccData:
     track_id = 0
     for label, genre_dir in enumerate(find_genres(dataset_dir)):
         data["genres"].append(genre_dir.name)
-        LOGGER.info("Processing genre: %s", genre_dir.name)
-        for track in sorted(genre_dir.glob(AUDIO_PATTERN)):
+        _LOGGER.info("Processing genre: %s", genre_dir.name)
+        for track in sorted(genre_dir.glob(_AUDIO_PATTERN)):
             try:
-                matrices = extract_track(track, config)
+                matrices = _extract_track(track, config)
             except Exception:
-                LOGGER.warning("Skipping unreadable track: %s", track, exc_info=True)
+                _LOGGER.warning("Skipping unreadable track: %s", track, exc_info=True)
                 continue
             data["mfcc"].extend(matrices)
             data["labels"].extend([label] * len(matrices))
@@ -257,9 +257,9 @@ def save_dataset(data: MfccData, output_path: Path) -> None:
 def main() -> None:
     """Extract MFCC features from the default dataset directory."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    data = build_dataset(DEFAULT_DATASET_DIR, MfccConfig())
+    data = build_dataset(_DEFAULT_DATASET_DIR, MfccConfig())
     save_dataset(data, DEFAULT_OUTPUT_PATH)
-    LOGGER.info("Saved %d segments to %s", len(data["labels"]), DEFAULT_OUTPUT_PATH)
+    _LOGGER.info("Saved %d segments to %s", len(data["labels"]), DEFAULT_OUTPUT_PATH)
 
 
 if __name__ == "__main__":
