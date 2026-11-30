@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import io
+import re
 import time
 import wave
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Protocol, Self, override
 
@@ -30,7 +32,13 @@ from music_genre_classification.jamendo import (
     TrackQuery,
     TrackRelation,
 )
-from music_genre_classification.jamendo_auth import AccessToken, Account, OAuthSettings, new_state
+from music_genre_classification.jamendo_auth import (
+    AccessToken,
+    Account,
+    LoginStore,
+    OAuthSettings,
+    new_state,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -67,9 +75,33 @@ def test_app_accepts_an_audio_file() -> None:
     assert at.caption[0].value == "clip.wav"
 
 
+@dataclass
+class _Browser:
+    """The server's login store and the login cookie the browser sends when the page loads."""
+
+    store: LoginStore
+    cookie: str | None = None
+
+
 @pytest.fixture
-def _no_jamendo_login(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Start every test without Jamendo login settings and with fresh fakes."""
+def browser(monkeypatch: pytest.MonkeyPatch) -> _Browser:
+    """Give each test an empty login store and a browser without a login cookie.
+
+    Returns:
+        The store and cookie the app sees.
+    """
+    state = _Browser(LoginStore())
+    monkeypatch.setattr("music_genre_classification.account_view._login_store", lambda: state.store)
+    monkeypatch.setattr(
+        "music_genre_classification.account_view._browser_login_id", lambda: state.cookie
+    )
+    return state
+
+
+@pytest.fixture
+def _no_jamendo_login(monkeypatch: pytest.MonkeyPatch, browser: _Browser) -> None:
+    """Start every test without Jamendo login settings, with fresh fakes and no saved login."""
+    assert browser.cookie is None
     monkeypatch.delenv("JAMENDO_CLIENT_SECRET", raising=False)
     monkeypatch.delenv("JAMENDO_REDIRECT_URI", raising=False)
     _FakeJamendo.queries = []
@@ -274,6 +306,16 @@ def test_send_reports_an_unreachable_jamendo(monkeypatch: pytest.MonkeyPatch) ->
     assert not any(item.label == "Analyze" for item in at.button)
 
 
+def test_search_explains_results_taken_from_albums(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When tracks come from albums, the search says so and names the filters it left out."""
+    at = _searched_app(monkeypatch, _AlbumFallbackJamendo)
+
+    assert not at.exception
+    assert any("one track per album" in item.value for item in at.warning)
+    assert any(item.value == "Not applied: Genres, Speed." for item in at.caption)
+    assert any(item.value == "Page one" for item in at.text)
+
+
 def _searched_app(monkeypatch: pytest.MonkeyPatch, client: type[_FakeJamendo]) -> AppTest:
     """Start the app with a fake Jamendo client and search for jazz.
 
@@ -378,6 +420,124 @@ def test_log_out_forgets_the_account() -> None:
     assert not at.exception
     assert ACCOUNT_KEY not in at.session_state
     assert any("oauth/authorize" in item.value for item in at.sidebar.markdown)
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_login_survives_a_page_reload(browser: _Browser) -> None:
+    """A login sets a cookie, and a reloaded page with that cookie is still logged in."""
+    login_id = _log_in_through_jamendo()
+    assert browser.store.load(login_id, time.time()) is not None
+
+    browser.cookie = login_id
+    reloaded = _app().run()
+
+    assert not reloaded.exception
+    assert _FakeOAuth.exchanged == ["the-code"]
+    assert any(item.value == "Logged in as Listener" for item in reloaded.sidebar.text)
+    assert reloaded.session_state[ACCOUNT_KEY].token.access_token == "fresh-access"
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_log_out_ends_the_login_for_reloaded_pages(browser: _Browser) -> None:
+    """Logging out deletes the cookie and the saved login, so an old cookie stops working."""
+    login_id = _log_in_through_jamendo()
+    browser.cookie = login_id
+    at = _app().run()
+    _clickable(at.sidebar.button, "Log out").click().run()
+
+    assert not at.exception
+    assert browser.store.load(login_id, time.time()) is None
+    assert any("jamendo_login=; Path=/; Max-Age=0" in item.value for item in at.sidebar.html)
+
+    reloaded = _app().run()
+
+    assert not reloaded.exception
+    assert ACCOUNT_KEY not in reloaded.session_state
+    assert any("oauth/authorize" in item.value for item in reloaded.sidebar.markdown)
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_refreshed_tokens_are_shared_with_other_tabs(browser: _Browser) -> None:
+    """A tab that refreshes the tokens saves them, so other tabs use the new ones."""
+    browser.cookie = browser.store.save(_account(expires_at=time.time() + 10), time.time())
+    first_tab = _app().run()
+    second_tab = _app().run()
+
+    assert not first_tab.exception
+    assert not second_tab.exception
+    assert _FakeOAuth.refreshed == ["old-refresh"]
+    assert second_tab.session_state[ACCOUNT_KEY].token.access_token == "renewed-access"
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_a_refresh_lost_to_another_tab_uses_that_tabs_tokens(
+    browser: _Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When another tab used the refresh token first, its new tokens are taken over."""
+    browser.cookie = browser.store.save(_account(expires_at=time.time() + 10), time.time())
+    login_id = browser.cookie
+
+    def refresh_after_another_tab(_self: _FakeOAuth, _token: AccessToken, now: float) -> None:
+        fresh = AccessToken("other-tab-access", "other-tab-refresh", now + 7200, "music")
+        browser.store.update(login_id, replace(_account(), token=fresh))
+        raise JamendoError(UNREACHABLE)
+
+    monkeypatch.setattr(_FakeOAuth, "refresh", refresh_after_another_tab)
+    at = _app().run()
+
+    assert not at.exception
+    assert not at.sidebar.warning
+    assert at.session_state[ACCOUNT_KEY].token.access_token == "other-tab-access"
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_a_failed_refresh_ends_the_saved_login(
+    browser: _Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When Jamendo refuses the refresh, the user is logged out everywhere."""
+    browser.cookie = browser.store.save(_account(expires_at=time.time() + 10), time.time())
+
+    def refuse(_self: _FakeOAuth, _token: AccessToken, _now: float) -> None:
+        raise JamendoError(UNREACHABLE)
+
+    monkeypatch.setattr(_FakeOAuth, "refresh", refuse)
+    at = _app().run()
+
+    assert not at.exception
+    assert any("session expired" in item.value for item in at.sidebar.warning)
+    assert browser.store.load(browser.cookie, time.time()) is None
+    assert ACCOUNT_KEY not in at.session_state
+
+
+@pytest.mark.usefixtures("jamendo")
+def test_log_out_in_one_tab_logs_out_the_others(browser: _Browser) -> None:
+    """Tabs sharing a login all end it when one of them logs out."""
+    browser.cookie = browser.store.save(_account(), time.time())
+    first_tab = _app().run()
+    second_tab = _app().run()
+    _clickable(first_tab.sidebar.button, "Log out").click().run()
+    second_tab.run()
+
+    assert not second_tab.exception
+    assert ACCOUNT_KEY not in second_tab.session_state
+    assert any("oauth/authorize" in item.value for item in second_tab.sidebar.markdown)
+
+
+def _log_in_through_jamendo() -> str:
+    """Come back from Jamendo with a valid code and return the login id set in the cookie.
+
+    Returns:
+        The login id.
+    """
+    at = _app()
+    at.query_params["code"] = "the-code"
+    at.query_params["state"] = new_state(SECRET, time.time())
+    at.run()
+    assert not at.exception
+    scripts = [item.value for item in at.sidebar.html]
+    found = re.search(r"jamendo_login=([\w-]+); Path=/; Max-Age=\d+; SameSite=Lax", scripts[0])
+    assert found is not None
+    return found.group(1)
 
 
 @pytest.mark.usefixtures("jamendo")
@@ -711,6 +871,20 @@ class _UnreachableJamendo(_FakeJamendo):
             JamendoError: Always.
         """
         raise JamendoError(UNREACHABLE)
+
+
+class _AlbumFallbackJamendo(_FakeJamendo):
+    """Stand-in client whose track search answers from albums."""
+
+    @override
+    def search_tracks(self, query: TrackQuery) -> TrackPage:
+        """Return the fake page marked as built from albums.
+
+        Returns:
+            One page containing the fake track.
+        """
+        page = super().search_tracks(query)
+        return replace(page, from_albums=True, skipped_filters=("Genres", "Speed"))
 
 
 def _sample_track(name: str, track_id: str = "1") -> Track:

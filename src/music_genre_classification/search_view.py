@@ -53,6 +53,10 @@ ALBUMS_INTRO = (
     "Browse Jamendo albums and open one to play, download, or send its tracks to analysis."
 )
 FOLLOWS_NOBODY = "You don't follow any artists on Jamendo yet."
+FROM_ALBUMS = (
+    "Jamendo's track search is not returning results right now, so these tracks come from "
+    "albums matching your search, one track per album. The count below is of albums."
+)
 GENRES = (
     "ambient",
     "blues",
@@ -314,6 +318,8 @@ def _show_results(context: JamendoContext, query: TrackQuery) -> None:
     except JamendoError as exc:
         st.error(str(exc))
         return
+    if page.from_albums:
+        _explain_album_results(page)
     if page.total <= 0:
         st.info("No tracks matched those filters.")
         return
@@ -326,6 +332,17 @@ def _show_results(context: JamendoContext, query: TrackQuery) -> None:
         st.info("No tracks on this page.")
         return
     render_tracks(page.tracks, context, f"search-{page.offset}")
+
+
+def _explain_album_results(page: TrackPage) -> None:
+    """Say that a page of tracks was built from albums, and which filters were left out.
+
+    Args:
+        page: Page of tracks taken from albums.
+    """
+    st.warning(FROM_ALBUMS)
+    if page.skipped_filters:
+        st.caption(f"Not applied: {', '.join(page.skipped_filters)}.")
 
 
 def _fetch_page(client_id: str, query: TrackQuery) -> TrackPage:

@@ -84,17 +84,17 @@ def test_search_sends_filters_and_parses_tracks() -> None:
 
 def test_search_omits_empty_filters() -> None:
     """An empty query only sends the paging and format parameters."""
-    seen: dict[str, str] = {}
+    requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.update(dict(request.url.params))
+        requests.append(request)
         return httpx.Response(200, json=_payload([], total=0))
 
     page = _search(TrackQuery(), handler)
 
     assert page.tracks == ()
     assert page.total == 0
-    assert set(seen) == {
+    assert set(requests[0].url.params) == {
         "client_id",
         "format",
         "limit",
@@ -660,6 +660,24 @@ def test_write_failures_and_bad_input_are_reported() -> None:
         _with_client(handler, lambda client: client.mark_track("token", "1", cast("Any", "x")))
 
 
+def test_writes_refused_for_the_client_explain_the_api_plan() -> None:
+    """Jamendo's "credential is not authorized" on a write points the owner at the API plan."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        body = {
+            "headers": {
+                "status": "failed",
+                "code": 5,
+                "error_message": "Jamendo Api Invalid Client Id Error: not authorized..",
+            }
+        }
+        return httpx.Response(200, json=body)
+
+    with pytest.raises(JamendoError, match="client id for write requests") as refused:
+        _with_client(handler, lambda client: client.save_album("token", "368084"))
+    assert "devportal.jamendo.com" in str(refused.value)
+
+
 def test_posts_never_follow_redirects() -> None:
     """A redirect answer to a write is an error, so the token is not sent anywhere else."""
     hosts: list[str] = []
@@ -690,14 +708,14 @@ def test_http_errors_use_the_message_in_the_body() -> None:
 
 def test_artist_filter_is_sent_and_validated() -> None:
     """Followed-artist searches send the ids; non-numeric ids are rejected."""
-    seen: dict[str, str] = {}
+    requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.update(dict(request.url.params))
+        requests.append(request)
         return httpx.Response(200, json=_payload([], total=0))
 
     _search(TrackQuery(artist_ids=("7", "8")), handler)
-    assert seen["artist_id"] == "7 8"
+    assert requests[0].url.params["artist_id"] == "7 8"
     with pytest.raises(JamendoError, match="numbers"):
         _search(TrackQuery(artist_ids=("7+8",)), handler)
 
@@ -710,6 +728,8 @@ def test_album_queries_and_pages_are_validated() -> None:
 
     with pytest.raises(JamendoError, match="Unsupported sort"):
         _with_client(handler, lambda client: client.search_albums(AlbumQuery(order="nope")))
+    with pytest.raises(JamendoError, match="numbers"):
+        _with_client(handler, lambda client: client.search_albums(AlbumQuery(artist_ids=("x",))))
     with pytest.raises(JamendoError, match="invalid"):
         _with_client(handler, lambda client: client.search_albums(AlbumQuery(limit=0)))
     with pytest.raises(JamendoError, match="invalid"):
@@ -723,6 +743,85 @@ def test_album_queries_and_pages_are_validated() -> None:
         )
 
 
+def test_empty_track_search_falls_back_to_album_tracks() -> None:
+    """When track search finds nothing at all, each matching album gives its first fitting track."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path == "/v3.0/albums/":
+            albums: list[object] = [_album_json("1"), _album_json("2")]
+            return httpx.Response(200, json=_payload(albums, total=30))
+        if request.url.path == "/v3.0/albums/tracks/":
+            listing: list[object] = [
+                _album_json("2") | {"tracks": [_nested_track("21", 400), _nested_track("22", 100)]},
+                _album_json("1") | {"tracks": [_nested_track("11", 90)]},
+            ]
+            return httpx.Response(200, json=_payload(listing, total=2))
+        return httpx.Response(200, json=_payload([], total=0))
+
+    query = TrackQuery(
+        text=TextFilters(text="night", tags=("jazz",)),
+        sound=SoundFilters(gender="female"),
+        span=RangeFilters(duration_max=200),
+        page=PageRequest(order="relevance", audio_format="ogg", limit=10, offset=10),
+    )
+    page = _search(query, handler)
+
+    paths = [request.url.path for request in requests]
+    assert paths == ["/v3.0/tracks/", "/v3.0/tracks/", "/v3.0/albums/", "/v3.0/albums/tracks/"]
+    albums = requests[2].url.params
+    assert (albums["namesearch"], albums["order"]) == ("night", "popularity_total")
+    assert (albums["limit"], albums["offset"]) == ("10", "10")
+    listing = requests[3].url.params
+    assert (listing["id"], listing["limit"], listing["audioformat"]) == ("1 2", "2", "ogg")
+    assert [track.id for track in page.tracks] == ["11", "22"]
+    assert page.tracks[1].album_id == "2"
+    assert (page.from_albums, page.total, page.offset) == (True, 30, 10)
+    assert page.skipped_filters == ("Genres", "Singer")
+
+
+def test_empty_search_stays_empty_while_track_search_works() -> None:
+    """A search that matches nothing is not replaced when Jamendo's track search is healthy."""
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        probe = "fullcount" not in request.url.params
+        tracks: list[object] = [_track_json()] if probe else []
+        return httpx.Response(200, json=_payload(tracks, total=len(tracks)))
+
+    page = _search(TrackQuery(text=TextFilters(tags=("jazz",))), handler)
+
+    assert paths == ["/v3.0/tracks/", "/v3.0/tracks/"]
+    assert (page.tracks, page.total, page.from_albums) == ((), 0, False)
+
+
+def test_album_fallback_tries_the_text_as_an_artist_and_keeps_artist_filters() -> None:
+    """Text matching no album is tried as an artist name; followed artists and sort carry over."""
+    album_requests: list[httpx.QueryParams] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/v3.0/albums/":
+            return httpx.Response(200, json=_payload([], total=0))
+        album_requests.append(request.url.params)
+        found: list[object] = [] if "namesearch" in request.url.params else [_album_json()]
+        return httpx.Response(200, json=_payload(found, total=len(found)))
+
+    query = TrackQuery(
+        text=TextFilters(text="Tryad"),
+        page=PageRequest(order="releasedate_desc"),
+        artist_ids=("7", "8"),
+    )
+    page = _search(query, handler)
+
+    assert [params.get("namesearch") for params in album_requests] == ["Tryad", None]
+    assert album_requests[1]["artist_name"] == "Tryad"
+    assert {params["artist_id"] for params in album_requests} == {"7 8"}
+    assert {params["order"] for params in album_requests} == {"releasedate_desc"}
+    assert (page.from_albums, page.total, page.tracks, page.skipped_filters) == (True, 1, (), ())
+
+
 def _with_client[T](handler: Handler, call: Callable[[JamendoClient], T]) -> T:
     with (
         httpx.Client(transport=httpx.MockTransport(handler)) as http,
@@ -731,15 +830,19 @@ def _with_client[T](handler: Handler, call: Callable[[JamendoClient], T]) -> T:
         return call(client)
 
 
-def _album_json() -> dict[str, object]:
+def _album_json(album_id: str = "368084") -> dict[str, object]:
     return {
-        "id": "368084",
+        "id": album_id,
         "name": "Manana",
         "artist_id": "7",
         "artist_name": "fankel",
         "releasedate": "2021-05-01",
         "image": IMAGE_URL,
     }
+
+
+def _nested_track(track_id: str, duration: int) -> dict[str, object]:
+    return {"id": track_id, "name": f"Track {track_id}", "duration": duration, "audio": AUDIO_URL}
 
 
 def _user_json() -> dict[str, object]:

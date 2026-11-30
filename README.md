@@ -84,11 +84,15 @@ Logged-in users get a **My Jamendo** tab:
 The track search also gets an **Only artists I follow** filter. Tracks offer **Save to Jamendo**
 (favorite, like, follow the artist) and albums offer **Save to my albums**. These write calls need
 Jamendo's "Read & Write" API plan. New applications start on "read only" and Jamendo has to
-approve the change; until then Jamendo refuses the writes and the app shows its message.
+approve the change. While Jamendo refuses writes from the client id, the app says so and points
+at the developer portal.
 
-Tokens are kept only in the browser session's server-side state, so reloading the page logs the
-user out. Access tokens last two hours and are refreshed automatically. The OAuth `state` is
-signed with the client secret and expires after ten minutes.
+Tokens stay on the server. The browser only gets a random login id in a `jamendo_login` cookie
+(30 days, `SameSite=Lax`, `Secure` over https), so reloading the page or opening a new tab keeps
+the user logged in. Logins live in the server's memory: restarting the app logs everyone out, and
+logging out in one tab ends the login in all of them. Access tokens last two hours and are
+refreshed automatically. The OAuth `state` is signed with the client secret and expires after ten
+minutes.
 
 ## Preprocessing
 

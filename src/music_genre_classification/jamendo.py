@@ -49,6 +49,8 @@ TAG_MODE_ALL = "all"
 FILENAME_FALLBACK = "track"
 LIBRARY_ORDER = "updatedate_desc"
 POSITION_ORDER = "track_position"
+PROBE_ORDER = "popularity_total"
+FALLBACK_ALBUM_ORDER = "popularity_total"
 VALUE_SEPARATOR = " "
 
 MISSING_CLIENT_ID = "Jamendo client id is missing."
@@ -67,6 +69,14 @@ INVALID_RESPONSE = "Jamendo returned an unexpected response."
 MISSING_USER = "Jamendo did not return the logged-in user."
 UNREACHABLE = "Could not reach Jamendo."
 UNEXPECTED_HOST = "Refusing a URL that is not on Jamendo."
+WRITE_NOT_ALLOWED = (
+    "Jamendo refused to let this app change your account: it did not accept the app's "
+    "client id for write requests. The app owner should check at devportal.jamendo.com "
+    "that this client id has the Read & Write plan, or ask Jamendo (api@jamendo.com)."
+)
+# Jamendo's error code for a client id it does not accept. Write endpoints answer with it
+# before looking at the access token when the client id may not write.
+CLIENT_NOT_AUTHORIZED_CODE = 5
 
 type TagMode = Literal["all", "any"]
 type VocalInstrumental = Literal["vocal", "instrumental"]
@@ -105,6 +115,9 @@ ALBUM_ORDERS = frozenset(
         "artist_name",
     },
 )
+# Album sort orders closest to track sort orders, for the album-based fallback search; the
+# other track orders fall back to FALLBACK_ALBUM_ORDER.
+FALLBACK_ALBUM_ORDERS = {"releasedate_desc": "releasedate_desc", "name": "name"}
 TAG_SEPARATORS = frozenset("+ \t")
 UNSAFE_FILENAME_CHARACTERS = frozenset('<>:"/\\|?*')
 AUDIO_FORMAT_DETAILS: dict[str, tuple[str, str]] = {
@@ -252,6 +265,7 @@ class AlbumQuery:
         order: Jamendo album sort order.
         limit: Maximum number of albums on the page.
         offset: Index of the first album on the page.
+        artist_ids: Only return albums by these Jamendo artist ids; empty for any artist.
     """
 
     name: str = ""
@@ -259,6 +273,7 @@ class AlbumQuery:
     order: str = "popularity_total"
     limit: int = DEFAULT_PAGE_SIZE
     offset: int = MIN_OFFSET
+    artist_ids: tuple[str, ...] = ()
 
     def page_at(self, offset: int) -> AlbumQuery:
         """Return a copy of this query starting at another offset.
@@ -291,6 +306,8 @@ class AlbumQuery:
         }
         _assign(params, "namesearch", self.name)
         _assign(params, "artist_name", self.artist)
+        if self.artist_ids:
+            params["artist_id"] = VALUE_SEPARATOR.join(self.artist_ids)
         return params
 
 
@@ -344,15 +361,21 @@ class TrackPage:
 
     Attributes:
         tracks: Tracks on this page.
-        total: Number of tracks matching the whole search.
+        total: Number of tracks matching the whole search; the number of matching albums when
+            the page comes from albums.
         offset: Index of the first track on this page.
         limit: Maximum number of tracks per page.
+        from_albums: Whether Jamendo's track search returned nothing and the tracks were taken
+            from matching albums instead, one per album.
+        skipped_filters: Names of the filters the album-based search could not apply.
     """
 
     tracks: tuple[Track, ...]
     total: int
     offset: int
     limit: int
+    from_albums: bool = False
+    skipped_filters: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -536,6 +559,11 @@ class JamendoClient:
     def search_tracks(self, query: TrackQuery) -> TrackPage:
         """Return one page of tracks matching a query.
 
+        Jamendo's track search can fail by returning nothing for every filtered or sorted
+        query, even a lookup by id, while its album endpoints keep working. When a search
+        comes back empty and so does a search with no filters at all, the page is built from
+        matching albums instead (see ``_tracks_from_albums``).
+
         Args:
             query: Search to run.
 
@@ -544,8 +572,10 @@ class JamendoClient:
         """
         _validate(query)
         headers, results = self._results("tracks", query.to_params(self._client_id))
-        tracks = _parse_all(results, _try_parse_track)
-        return _track_page(headers, tracks, query.page)
+        page = _track_page(headers, _parse_all(results, _try_parse_track), query.page)
+        if page.tracks or page.total > 0 or self._track_search_works():
+            return page
+        return self._tracks_from_albums(query)
 
     def similar_tracks(self, track_id: str, page: PageRequest) -> TrackPage:
         """Return tracks that Jamendo considers similar to a track, most similar first.
@@ -788,6 +818,79 @@ class JamendoClient:
         """
         return self._send("GET", url, params=None)
 
+    def _track_search_works(self) -> bool:
+        """Check whether Jamendo's track search finds anything at all.
+
+        Returns:
+            True when a search with no filters returns a track.
+        """
+        params = {
+            "client_id": self._client_id,
+            "format": RESPONSE_FORMAT,
+            "limit": str(MIN_PAGE_SIZE),
+            "order": PROBE_ORDER,
+        }
+        _headers, results = self._results("tracks", params)
+        return bool(results)
+
+    def _tracks_from_albums(self, query: TrackQuery) -> TrackPage:
+        """Answer a track search with one track from each matching album.
+
+        The search text is matched against album names, and against artist names when no
+        album matches. Pages of tracks map to pages of albums, so paging stays consistent.
+        Genre, sound, language, and featured filters cannot be applied to albums.
+
+        Args:
+            query: Track search to answer.
+
+        Returns:
+            The page of tracks, marked as taken from albums.
+        """
+        albums = AlbumPage(albums=(), total=0, offset=query.page.offset, limit=query.page.limit)
+        for album_query in _fallback_album_queries(query):
+            albums = self.search_albums(album_query)
+            if albums.total > 0 or albums.albums:
+                break
+        return TrackPage(
+            tracks=self._first_fitting_tracks(albums.albums, query),
+            total=albums.total,
+            offset=query.page.offset,
+            limit=query.page.limit,
+            from_albums=True,
+            skipped_filters=_skipped_filters(query),
+        )
+
+    def _first_fitting_tracks(
+        self, albums: tuple[Album, ...], query: TrackQuery
+    ) -> tuple[Track, ...]:
+        """Pick the first track of each album that fits the query's duration window.
+
+        Args:
+            albums: Albums to pick from, in the order to show them.
+            query: Track search whose audio format and duration window apply.
+
+        Returns:
+            At most one track per album, in album order.
+        """
+        if not albums:
+            return ()
+        params = _media_params(self._client_id, query.page.audio_format)
+        params |= {
+            "id": VALUE_SEPARATOR.join(_checked_id(album.id) for album in albums),
+            "order": POSITION_ORDER,
+            "imagesize": str(COVER_IMAGE_SIZE),
+            "limit": str(len(albums)),
+        }
+        _headers, results = self._results("albums/tracks", params)
+        span = query.span
+        picked: dict[str, Track] = {}
+        for track in _album_tracks(results):
+            if track.album_id not in picked and _duration_fits(
+                track.duration, span.duration_min, span.duration_max
+            ):
+                picked[track.album_id] = track
+        return tuple(picked[album.id] for album in albums if album.id in picked)
+
     def _listing_params(self, listing_id: str, audio_format: AudioFormat) -> dict[str, str]:
         """Build the parameters that list the tracks of one album or playlist.
 
@@ -857,6 +960,9 @@ class JamendoClient:
             path: Endpoint path below the API root, e.g. ``setuser/like``.
             access_token: OAuth access token of the user.
             fields: Endpoint-specific form fields.
+
+        Raises:
+            JamendoError: If Jamendo refuses the change, e.g. on the read-only API plan.
         """
         data = {
             "client_id": self._client_id,
@@ -865,7 +971,12 @@ class JamendoClient:
             **fields,
         }
         payload = _decode(self._send("POST", self._url(path), data=data))
-        _raise_for_status(_as_dict(payload.get("headers")))
+        headers = _as_dict(payload.get("headers"))
+        if headers.get("status") != SUCCESS_STATUS and (
+            read_int(headers.get("code")) == CLIENT_NOT_AUTHORIZED_CODE
+        ):
+            raise JamendoError(WRITE_NOT_ALLOWED)
+        _raise_for_status(headers)
 
     def _url(self, path: str) -> str:
         """Return the URL of an endpoint.
@@ -1233,6 +1344,65 @@ def _validate_page(page: PageRequest) -> None:
         raise JamendoError(UNSUPPORTED_FORMAT)
 
 
+def _fallback_album_queries(query: TrackQuery) -> tuple[AlbumQuery, ...]:
+    """Translate a track search into album searches, in the order to try them.
+
+    Args:
+        query: Track search to translate.
+
+    Returns:
+        A search by album name, followed by a search by artist name when the search text
+        could also be an artist and no artist was given.
+    """
+    by_name = AlbumQuery(
+        name=query.text.text,
+        artist=query.text.artist,
+        order=FALLBACK_ALBUM_ORDERS.get(query.page.order, FALLBACK_ALBUM_ORDER),
+        limit=query.page.limit,
+        offset=query.page.offset,
+        artist_ids=query.artist_ids,
+    )
+    text = query.text.text.strip()
+    if not text or query.text.artist.strip():
+        return (by_name,)
+    return by_name, replace(by_name, name="", artist=text)
+
+
+def _skipped_filters(query: TrackQuery) -> tuple[str, ...]:
+    """Name the filters of a track search that an album search cannot apply.
+
+    Args:
+        query: Track search.
+
+    Returns:
+        The names of the filters that are set but ignored, as the search form labels them.
+    """
+    checks = (
+        ("Genres", bool(query.text.tags)),
+        ("Lyrics language", _language(query.text.language) is not None),
+        ("Vocals", query.sound.vocal_instrumental is not None),
+        ("Acoustics", query.sound.acoustic_electric is not None),
+        ("Singer", query.sound.gender is not None),
+        ("Speed", bool(query.sound.speeds)),
+        ("Featured tracks only", query.span.featured),
+    )
+    return tuple(name for name, is_set in checks if is_set)
+
+
+def _duration_fits(duration: int, minimum: int | None, maximum: int | None) -> bool:
+    """Check a track length against a duration window.
+
+    Args:
+        duration: Track length in seconds.
+        minimum: Shortest allowed length, or None for no lower bound.
+        maximum: Longest allowed length, or None for no upper bound.
+
+    Returns:
+        True when the length is inside the window.
+    """
+    return (minimum is None or duration >= minimum) and (maximum is None or duration <= maximum)
+
+
 def _validate_album_query(query: AlbumQuery) -> None:
     """Check that an album query only uses supported values.
 
@@ -1246,6 +1416,8 @@ def _validate_album_query(query: AlbumQuery) -> None:
         raise JamendoError(INVALID_PAGE)
     if query.order not in ALBUM_ORDERS:
         raise JamendoError(UNSUPPORTED_ORDER)
+    if not _artist_ids_ok(query.artist_ids):
+        raise JamendoError(INVALID_ID)
 
 
 def _validation_error(query: TrackQuery) -> str | None:
