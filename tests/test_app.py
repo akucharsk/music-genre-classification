@@ -343,13 +343,14 @@ def _uploader_key(at: AppTest) -> str:
 
 
 @pytest.mark.usefixtures("jamendo")
-def test_login_link_starts_oauth_in_the_same_tab() -> None:
-    """With a client secret, the sidebar links to Jamendo's authorization page in this tab."""
+def test_login_link_starts_oauth_in_a_new_tab() -> None:
+    """With a client secret, the sidebar opens Jamendo's authorization page in a new tab."""
     at = _app().run()
 
-    link = next(item.value for item in at.sidebar.markdown if "oauth/authorize" in item.value)
+    link = next(item.value for item in at.sidebar.html if "oauth/authorize" in item.value)
     assert not at.exception
-    assert 'target="_self"' in link
+    assert 'target="_blank"' in link
+    assert "window.open(link.href" in link
     assert "client_id=test-client&amp;" in link
     assert "scope=music" in link
     assert "state=" in link
@@ -419,7 +420,7 @@ def test_log_out_forgets_the_account() -> None:
 
     assert not at.exception
     assert ACCOUNT_KEY not in at.session_state
-    assert any("oauth/authorize" in item.value for item in at.sidebar.markdown)
+    assert any("oauth/authorize" in item.value for item in at.sidebar.html)
 
 
 @pytest.mark.usefixtures("jamendo")
@@ -453,7 +454,7 @@ def test_log_out_ends_the_login_for_reloaded_pages(browser: _Browser) -> None:
 
     assert not reloaded.exception
     assert ACCOUNT_KEY not in reloaded.session_state
-    assert any("oauth/authorize" in item.value for item in reloaded.sidebar.markdown)
+    assert any("oauth/authorize" in item.value for item in reloaded.sidebar.html)
 
 
 @pytest.mark.usefixtures("jamendo")
@@ -520,7 +521,7 @@ def test_log_out_in_one_tab_logs_out_the_others(browser: _Browser) -> None:
 
     assert not second_tab.exception
     assert ACCOUNT_KEY not in second_tab.session_state
-    assert any("oauth/authorize" in item.value for item in second_tab.sidebar.markdown)
+    assert any("oauth/authorize" in item.value for item in second_tab.sidebar.html)
 
 
 def _log_in_through_jamendo() -> str:
@@ -537,6 +538,7 @@ def _log_in_through_jamendo() -> str:
     scripts = [item.value for item in at.sidebar.html]
     found = re.search(r"jamendo_login=([\w-]+); Path=/; Max-Age=\d+; SameSite=Lax", scripts[0])
     assert found is not None
+    assert 'postMessage("logged-in")' in scripts[0]
     return found.group(1)
 
 

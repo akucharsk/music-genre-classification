@@ -74,6 +74,10 @@ URL to the address of the app, e.g. `http://localhost:8501/`. `JAMENDO_REDIRECT_
 when the app should send a different redirect URL; Jamendo requires it to be on the same domain
 as the registered one.
 
+The login opens in a new tab, because hosted Streamlit apps run inside a frame and Jamendo's
+login page refuses to load in one. When the login finishes, the tab that opened it reloads
+logged in and the login tab closes itself.
+
 Logged-in users get a **My Jamendo** tab:
 
 - **For you**: tracks similar to the ones they recently favorited or liked.

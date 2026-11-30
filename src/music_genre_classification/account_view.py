@@ -51,6 +51,53 @@ LOGIN_ID_KEY = "jamendo_login_id"
 LOGGED_OUT_KEY = "jamendo_logged_out"
 LOGIN_COOKIE = "jamendo_login"
 VIEW_KEY = "library-view"
+LOGIN_LINK_ID = "jamendo-login-link"
+LOGIN_CHANNEL = "jamendo-login"
+# The login opens in a new tab: hosted Streamlit apps run in a frame, and Jamendo's login page
+# refuses to load in one. Tabs of the app that are waiting for a login listen on a channel and
+# reload when the login tab reports a login, which then closes itself once one of them answers.
+LOGIN_LINK_SCRIPT = f"""
+(() => {{
+  const link = document.getElementById("{LOGIN_LINK_ID}");
+  if (link && !link.dataset.ready) {{
+    link.dataset.ready = "true";
+    link.addEventListener("click", (event) => {{
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {{
+        return;
+      }}
+      if (window.open(link.href, "_blank")) {{
+        event.preventDefault();
+      }}
+    }});
+  }}
+  if (!window.jamendoLoginChannel && "BroadcastChannel" in window) {{
+    const channel = new BroadcastChannel("{LOGIN_CHANNEL}");
+    channel.onmessage = (event) => {{
+      if (event.data === "logged-in") {{
+        channel.postMessage("seen");
+        location.reload();
+      }}
+    }};
+    window.jamendoLoginChannel = channel;
+  }}
+}})();
+"""
+LOGIN_ANNOUNCE_SCRIPT = f"""
+(() => {{
+  if (!("BroadcastChannel" in window)) {{
+    return;
+  }}
+  const channel = new BroadcastChannel("{LOGIN_CHANNEL}");
+  channel.onmessage = (event) => {{
+    if (event.data === "seen") {{
+      channel.close();
+      window.top.close();
+    }}
+  }};
+  channel.postMessage("logged-in");
+  setTimeout(() => channel.close(), 5000);
+}})();
+"""
 OAUTH_PARAMS = ("code", "state", "error", "error_description")
 LIBRARY_LIMIT = 50
 RECOMMENDATION_LIMIT = 20
@@ -330,7 +377,7 @@ def _start_login(account: Account) -> None:
     st.session_state[LOGIN_ID_KEY] = login_id
     st.session_state[ACCOUNT_KEY] = account
     st.session_state.pop(LOGGED_OUT_KEY, None)
-    _set_login_cookie(login_id, LOGIN_LIFETIME_SECONDS)
+    _set_login_cookie(login_id, LOGIN_LIFETIME_SECONDS, announce=True)
 
 
 @st.cache_resource
@@ -359,7 +406,7 @@ def _drop_login_cookie() -> None:
         _set_login_cookie("", 0)
 
 
-def _set_login_cookie(login_id: str, max_age: int) -> None:
+def _set_login_cookie(login_id: str, max_age: int, *, announce: bool = False) -> None:
     """Make the browser keep a login id, or forget it with an empty id and a max age of zero.
 
     Streamlit cannot set cookies from Python, so a script in the page sets it. The id is
@@ -368,28 +415,32 @@ def _set_login_cookie(login_id: str, max_age: int) -> None:
     Args:
         login_id: Login id from the login store, or an empty string to delete the cookie.
         max_age: Seconds the browser should keep the cookie.
+        announce: Whether to tell the app's other tabs about the new login, so the tab that
+            opened the login reloads and this login tab closes.
     """
     if login_id and not jamendo_auth.is_login_id(login_id):
         return
     cookie = f"{LOGIN_COOKIE}={login_id}; Path=/; Max-Age={max_age}; SameSite=Lax"
+    announcement = LOGIN_ANNOUNCE_SCRIPT if announce else ""
     st.sidebar.html(
         f'<script>document.cookie = "{cookie}" + '
-        '(location.protocol === "https:" ? "; Secure" : "");</script>',
+        f'(location.protocol === "https:" ? "; Secure" : "");{announcement}</script>',
         unsafe_allow_javascript=True,
     )
 
 
 def _login_link(settings: OAuthSettings) -> None:
-    """Show the link that starts a Jamendo login in the same browser tab.
+    """Show the link that starts a Jamendo login in a new browser tab.
 
     Args:
         settings: Credentials of the Jamendo application.
     """
     state = jamendo_auth.new_state(settings.client_secret, time.time())
     url = html.escape(jamendo_auth.authorize_url(settings, state), quote=True)
-    st.sidebar.markdown(
-        f'<a href="{url}" target="_self">Log in with Jamendo</a>',
-        unsafe_allow_html=True,
+    st.sidebar.html(
+        f'<a id="{LOGIN_LINK_ID}" href="{url}" target="_blank">Log in with Jamendo</a>'
+        f"<script>{LOGIN_LINK_SCRIPT}</script>",
+        unsafe_allow_javascript=True,
     )
     st.sidebar.caption(LOGIN_CAPTION)
 
