@@ -8,7 +8,7 @@ from pathlib import Path
 
 from streamlit.web import cli as stcli
 
-_APP_PATH = Path(__file__).with_name("app.py")
+_APP_PATH = Path(__file__).parent / "ui" / "app.py"
 
 
 def main() -> None:

@@ -14,20 +14,25 @@ from torch import nn
 from torch.nn import functional
 from torch.utils.data import DataLoader, TensorDataset
 
-from music_genre_classification.dataset import DEFAULT_FEATURE_DIM, GTZAN_GENRES, RANDOM_SEED
+from music_genre_classification.classifiers.base import NotTrainedError
+from music_genre_classification.dataset.loading import RANDOM_SEED
+from music_genre_classification.dataset.schema import GTZAN_GENRES
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from numpy.typing import NDArray
 
-    from music_genre_classification.dataset import Dataset, Split
+    from music_genre_classification.dataset.loading import Dataset, Split
 
 _LOGGER = logging.getLogger(__name__)
 
 _DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 _PREDICT_BATCH_SIZE = 256
 _LR_REDUCTION_FACTOR = 0.5
+# The original project saved bare weights, trained on the GTZAN genres with 13 MFCCs per frame.
+_LEGACY_GENRES = GTZAN_GENRES
+_LEGACY_FEATURE_DIM = 13
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,10 +81,12 @@ class TorchClassifier(ABC):
 
     Attributes:
         name: Short identifier used on the command line and in file names.
+        file_suffix: Extension of the file ``save`` writes.
         default_config: Hyper-parameters used when none are given.
     """
 
     name: ClassVar[str]
+    file_suffix: ClassVar[str] = ".pt"
     default_config: ClassVar[TrainingConfig]
 
     def __init__(self, config: TrainingConfig | None = None) -> None:
@@ -183,11 +190,10 @@ class TorchClassifier(ABC):
             Array of shape (segments, genres) whose rows sum to one.
 
         Raises:
-            RuntimeError: If the model has not been trained or loaded.
+            NotTrainedError: If the model has not been trained or loaded.
         """
         if self._network is None:
-            msg = "The classifier is not trained."
-            raise RuntimeError(msg)
+            raise NotTrainedError
         inputs = self.prepare(features)
         self._network.eval()
         batches = []
@@ -204,11 +210,10 @@ class TorchClassifier(ABC):
             path: Destination file; parent directories are created.
 
         Raises:
-            RuntimeError: If the model has not been trained or loaded.
+            NotTrainedError: If the model has not been trained or loaded.
         """
         if self._network is None:
-            msg = "The classifier is not trained."
-            raise RuntimeError(msg)
+            raise NotTrainedError
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "state_dict": self._network.state_dict(),
@@ -236,7 +241,7 @@ class TorchClassifier(ABC):
             genres = tuple(payload["genres"])
             feature_dim = int(payload["feature_dim"])
         else:
-            weights, genres, feature_dim = payload, GTZAN_GENRES, DEFAULT_FEATURE_DIM
+            weights, genres, feature_dim = payload, _LEGACY_GENRES, _LEGACY_FEATURE_DIM
         classifier = cls()
         classifier._genres = genres
         classifier._feature_dim = feature_dim

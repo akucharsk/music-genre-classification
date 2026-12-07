@@ -12,14 +12,15 @@ from sklearn.decomposition import PCA
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.svm import SVC
 
-from music_genre_classification.dataset import RANDOM_SEED
+from music_genre_classification.classifiers.base import NotTrainedError
+from music_genre_classification.dataset.loading import RANDOM_SEED
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from numpy.typing import NDArray
 
-    from music_genre_classification.dataset import Split
+    from music_genre_classification.dataset.loading import Split
 
 _PCA_COMPONENTS = 50
 _SVM_C = 5
@@ -31,9 +32,11 @@ class SvmClassifier:
 
     Attributes:
         name: Short identifier used on the command line and in file names.
+        file_suffix: Extension of the file ``save`` writes.
     """
 
     name: ClassVar[str] = "svm"
+    file_suffix: ClassVar[str] = ".joblib"
 
     def __init__(self) -> None:
         """Create an untrained classifier."""
@@ -73,11 +76,10 @@ class SvmClassifier:
             Array of shape (segments, genres) whose rows sum to one.
 
         Raises:
-            RuntimeError: If the model has not been trained or loaded.
+            NotTrainedError: If the model has not been trained or loaded.
         """
         if self._pipeline is None:
-            msg = "The classifier is not trained."
-            raise RuntimeError(msg)
+            raise NotTrainedError
         return np.asarray(self._pipeline.predict_proba(_flatten(features)), dtype=np.float64)
 
     def save(self, path: Path) -> None:
@@ -85,7 +87,12 @@ class SvmClassifier:
 
         Args:
             path: Destination file; parent directories are created.
+
+        Raises:
+            NotTrainedError: If the model has not been trained or loaded.
         """
+        if self._pipeline is None:
+            raise NotTrainedError
         path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump({"pipeline": self._pipeline, "genres": list(self._genres)}, path)
 

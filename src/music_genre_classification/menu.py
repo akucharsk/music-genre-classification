@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 _QUIT_CHOICE = 0
+_INTERRUPTED_EXIT_CODE = 130  # what shells report for a command stopped with Ctrl+C
 _MISSING_MAKE = "`make` was not found on PATH."
 
 
@@ -96,7 +97,7 @@ def run_target(target: str) -> int:
     try:
         return subprocess.run([make, target], check=False).returncode  # ruff: ignore[subprocess-without-shell-equals-true]
     except KeyboardInterrupt:
-        return 130
+        return _INTERRUPTED_EXIT_CODE
 
 
 def run_menu(
