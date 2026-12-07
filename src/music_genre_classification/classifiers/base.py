@@ -11,7 +11,15 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from music_genre_classification.dataset import Split
+    from music_genre_classification.dataset.loading import Split
+
+
+class NotTrainedError(RuntimeError):
+    """Raised when a classifier is used before it was trained or loaded."""
+
+    def __init__(self) -> None:
+        """Create the error with its fixed message."""
+        super().__init__("The classifier is not trained.")
 
 
 class GenreClassifier(Protocol):
@@ -19,9 +27,11 @@ class GenreClassifier(Protocol):
 
     Attributes:
         name: Short identifier used on the command line and in file names.
+        file_suffix: Extension of the file ``save`` writes, including the dot.
     """
 
     name: ClassVar[str]
+    file_suffix: ClassVar[str]
 
     @property
     def genres(self) -> tuple[str, ...]:

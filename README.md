@@ -31,7 +31,7 @@ uv run pre-commit install
 ```sh
 uv run music-genre-classification
 # or
-uv run streamlit run src/music_genre_classification/app.py
+uv run streamlit run src/music_genre_classification/ui/app.py
 ```
 
 ## Jamendo
@@ -103,7 +103,7 @@ minutes.
 Download GTZAN from Kaggle and unpack the `genres_original` folder to `data/genres_original`, then run:
 
 ```sh
-uv run python -m music_genre_classification.data_preprocessing
+uv run python -m music_genre_classification.dataset.preprocessing
 ```
 
 Each 30 s track is split into 10 segments and converted to 13 MFCC coefficients per frame. The result
@@ -119,7 +119,7 @@ per-genre report are printed and the model is saved to `models/` (git-ignored):
 make train-svm           # SVM on PCA-reduced MFCCs
 make train-cnn           # convolutional network
 make train-transformer   # Transformer encoder
-uv run python -m music_genre_classification.training --model cnn --epochs 50   # custom epochs
+uv run python -m music_genre_classification.training.train --model cnn --epochs 50   # custom epochs
 ```
 
 The split into train and validation sets never puts segments of one track into both parts.
@@ -155,6 +155,23 @@ make            # interactive menu
 make run        # start the app
 make check      # format check, lint, mypy, docstrings, tests (what CI runs)
 ```
+
+## Project layout
+
+```text
+src/music_genre_classification/
+├── cli.py          # `music-genre-classification`: starts the Streamlit app
+├── menu.py         # interactive menu over the make targets
+├── features/       # audio → fixed-length segments → MFCC matrices
+├── dataset/        # GTZAN preprocessing, the dataset file format, loading and splitting
+├── classifiers/    # GenreClassifier protocol, SVM, CNN, Transformer, registry, predictions
+├── training/       # training command and evaluation
+├── jamendo/        # Jamendo API: client, queries, response parsing, OAuth login
+└── ui/             # Streamlit app: Upload tab, analysis, charts
+    └── jamendo/    # Jamendo tabs: search, track and album cards, login, library
+```
+
+Tests mirror this layout under `tests/`.
 
 ## Development
 

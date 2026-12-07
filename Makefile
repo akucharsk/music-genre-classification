@@ -41,16 +41,16 @@ docstrings: ## Check docstring presence and consistency
 check: format-check lint typecheck docstrings test ## Run everything CI runs
 
 preprocess: ## Extract MFCC features from the GTZAN dataset
-	$(UV) python -m music_genre_classification.data_preprocessing
+	$(UV) python -m music_genre_classification.dataset.preprocessing
 
 train-svm: ## Train the SVM classifier
-	$(UV) python -m music_genre_classification.training --model svm
+	$(UV) python -m music_genre_classification.training.train --model svm
 
 train-cnn: ## Train the CNN classifier
-	$(UV) python -m music_genre_classification.training --model cnn
+	$(UV) python -m music_genre_classification.training.train --model cnn
 
 train-transformer: ## Train the Transformer classifier
-	$(UV) python -m music_genre_classification.training --model transformer
+	$(UV) python -m music_genre_classification.training.train --model transformer
 
 import-weights: ## Copy the trained CNN and Transformer weights of the original project (WEIGHTS_DIR)
 	mkdir -p models
